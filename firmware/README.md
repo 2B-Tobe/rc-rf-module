@@ -10,6 +10,7 @@ Studio project is `rc_module_trx.slcp` (the project keeps its development name; 
 |---|---|
 | `app_process.c` | the module: roles, jumper / stored-setup decode, PPM input, LEDs, the main loop; the protocol files are `#include`d into it |
 | `app_init.c`, `app_cli.c`, `main.c` | SDK start-up, the log UART and command line |
+| `log_putchar.c` | sends the printf output to the log UART (the project's own file, in place of the SDK's `iostream_printf.c`, which is under the Silicon Labs MSLA and is not used) |
 | `bay_serial.c/.h` | serial input from a transmitter: Multiprotocol frames on PA06, either polarity (see `docs/SERIAL_INPUT.md`) |
 | `etx_multi.c/.h` | the module as a MULTI module for an EdgeTX radio: protocol numbers, status, protocol list, telemetry |
 | `rx_setup.c/.h` | receiver setup over the air: setup packets from the transmitter, the 3 s window in the receiver |
@@ -27,7 +28,7 @@ Studio project is `rc_module_trx.slcp` (the project keeps its development name; 
 | `rx_store.c/.h` | binds and failsafe presets in flash page 0x08100000 (12 slots); the setup is in page 0x08102000. Both survive a firmware update from 1.9 on (up to 1.8 they sat at 0x08040000 / 0x08042000, which the firmware has outgrown: after updating from 1.8 or earlier, set the module up and bind again) |
 | `config/`, `autogen/` | SDK configuration and generated files (radio configuration in `config/rail/`) |
 | `cmake_gcc/` | the CMake build (`build/` is generated and not committed) |
-| `simplicity_sdk_2026.6.1/` | the SDK subset the project uses, without the RAIL library and the iostream printf files (they come with the SDK; see below) |
+| `simplicity_sdk_2026.6.1/` | the SDK subset the project uses, without the RAIL library (it comes with the SDK; see below) and without the SDK's `iostream_printf` files (not used) |
 | `Prebuilt/` | ready-to-flash hex files |
 
 ## Toolchain
@@ -45,11 +46,14 @@ cd C:\dev\rc-rf-module\firmware
 .\build.ps1
 ```
 
-The RAIL radio library (`librail_efr32xg24_gcc_release.a`) and `iostream_printf.c/.h` are Silicon Labs files that are
-not in the repository: the library is a binary (Zlib), and the printf files are under the MSLA, which does not allow
-sharing their source. Importing the
-project normally copies them in from your SDK; if not, `build.ps1` finds them in the installed Simplicity SDK 2026.6.1 (checked by SHA-256) and copies them in. If it cannot find them it stops and says so: install the SDK
-2026.6.1 and import the project.
+The RAIL radio library (`librail_efr32xg24_gcc_release.a`) is a Silicon Labs file that is not in the repository: it
+is a binary (Zlib licence) that comes with the SDK. Importing the project normally copies it in from your SDK; if
+not, `build.ps1` finds it in the installed Simplicity SDK 2026.6.1 (checked by SHA-256) and copies it in. If it
+cannot find it, it stops and says so: install the SDK 2026.6.1 and import the project.
+
+The SDK's `iostream_printf.c/.h` are under the Silicon Labs MSLA and are not part of this firmware; `log_putchar.c`
+does their job. Importing the project puts them back into the generated file list; `build.ps1` takes them out again
+before it builds. If you build from the IDE instead, run `build.ps1` once after every import.
 
 Result: `cmake_gcc\build\base\rc_module_trx.hex`. `build.ps1` touches `app_process.c` first so that every
 `#include`d protocol file is rebuilt. A build that prints only `[2/2] Linking` compiled nothing — if files

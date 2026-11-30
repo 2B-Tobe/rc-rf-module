@@ -1,7 +1,7 @@
 # RC RF Module
 
-A 2.4 GHz multi-protocol RC transmitter module and receiver on one board, built around the EFR32MG24
-(RF-BM-MG24B2I module), with an optional second radio — an SX1278 (RA-01) — that carries the same channels
+A 2.4 GHz multi-protocol RC transmitter module and receiver on one board, built around the Silicon Labs®
+EFR32™ MG24 wireless SoC (EFR32MG24, on an RF-BM-MG24B2I module), with an optional second radio — an SX1278 (RA-01) — that carries the same channels
 on 459 MHz beside the 2.4 GHz link. One firmware serves both roles and both board variants.
 
 | | |
@@ -55,6 +55,11 @@ band at 100 mW; check what your country allows before fitting the RA-01.
 
 The firmware, the documentation and the hardware design files are released under the **GNU GPL v3** (see
 `LICENSE`). The Controller (`controller/`) is under the **MIT licence** (`controller/LICENSE`). Third-party
-components keep their own licences, listed in `CREDITS.md`. The Silicon Labs RAIL radio library (a binary under Zlib)
-and two printf files under the Silicon Labs MSLA are **not** in this repository: they come with the Simplicity SDK,
-and `build.ps1` copies them in. The firmware licence includes an additional permission to build it with that library (top of `LICENSE`).
+components keep their own licences, listed in `CREDITS.md`. The source builds without any file under the Silicon Labs Master Software License
+Agreement (MSLA): the Silicon Labs files used are under Zlib, with Arm CMSIS under Apache-2.0 and the Tiny printf
+under MIT. The Silicon Labs RAIL radio library (a binary under Zlib) is **not** in this repository: it comes with the
+Simplicity SDK, and `build.ps1` copies it in. The firmware licence includes an additional permission to build it with
+that library (top of `LICENSE`).
+
+This is an independent project. It is not an official Silicon Labs project and is not endorsed by or affiliated
+with Silicon Labs.

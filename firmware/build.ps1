@@ -12,9 +12,10 @@
 #      Labs VS Code extension (%USERPROFILE%\.silabs\slt\installs\conan\p\...),
 #      otherwise a CMake on PATH (3.25 or newer). Nothing is tied to one PC or
 #      one user name.
-#   3. Copies the RAIL radio library and the iostream printf files in from the
-#      installed Simplicity SDK if they are missing (they are not in the
-#      repository, see CREDITS.md).
+#   3. Copies the RAIL radio library in from the installed Simplicity SDK if
+#      it is missing (it is not in the repository, see CREDITS.md), and keeps
+#      the SDK's iostream_printf.c (Silicon Labs MSLA) out of the build: the
+#      project's own log_putchar.c does that job.
 #   4. Configures and builds cmake_gcc\. The compiler and Ninja are located by
 #      cmake_gcc\toolchain.cmake, which the IDE generates when the project is
 #      imported.
@@ -31,6 +32,24 @@ $conan = Join-Path $env:USERPROFILE '.silabs\slt\installs\conan\p'
 
 if (-not (Test-Path (Join-Path $proj 'cmake_gcc\CMakePresets.json'))) {
   throw "cmake_gcc\ is missing. Import rc_module_trx.slcp once in Simplicity Studio or VS Code (Silicon Labs extension); that generates cmake_gcc\. Then run build.ps1 again."
+}
+
+# 0. No Silicon Labs MSLA source in the build. The SDK's iostream_printf.c is replaced by the project's own
+# log_putchar.c. If the project was generated again from rc_module_trx.slcp, the generated list names the SDK file
+# again: take it out here, and remove the two files if the import copied them in.
+$cm  = Join-Path $proj 'cmake_gcc\rc_module_trx.cmake'
+$txt = [System.IO.File]::ReadAllText($cm)
+if ($txt -match 'iostream_printf\.c' -or $txt -notmatch 'log_putchar\.c') {
+  $txt = $txt -replace '(?m)^[^\n]*printf/src/iostream_printf\.c"\r?\n', ''
+  $txt = $txt -replace '(?m)^[^\n]*COPIED_SDK_PATH\}/printf/inc"\r?\n', ''
+  if ($txt -notmatch 'log_putchar\.c') {
+    $txt = $txt -replace '(?m)^(\s*)"\.\./app_process\.c"', ('$1"../app_process.c"' + "`n" + '$1"../log_putchar.c"')
+  }
+  [System.IO.File]::WriteAllText($cm, $txt, (New-Object System.Text.UTF8Encoding($false)))
+  Write-Host 'Project list was generated again: iostream_printf.c (MSLA) taken out of the build, log_putchar.c put in.'
+}
+foreach ($f in 'printf\src\iostream_printf.c', 'printf\inc\iostream_printf.h') {
+  Remove-Item (Join-Path $proj (Join-Path 'simplicity_sdk_2026.6.1' $f)) -ErrorAction SilentlyContinue
 }
 
 # 1. force the rebuild of app_process.c and everything #included into it
@@ -59,17 +78,12 @@ if (Test-Path $conan) {
 $env:Path = (($dirs | Select-Object -Unique) -join ';') + ';' + $env:Path
 Write-Host "CMake: $cmake"
 
-# 3. Silicon Labs files not in this repository: the RAIL radio library (a binary, Zlib) and the iostream
-# printf glue (MSLA source, which may not be shared). Importing the project
-# normally copies them in; any that are missing are taken from the installed SDK (only the 2026.6.1 copy,
-# checked by its SHA-256; text files are compared with Windows line ends removed).
+# 3. The Silicon Labs RAIL radio library (a binary, Zlib) is not in this repository. Importing the project
+# normally copies it in; if it is missing it is taken from the installed SDK (only the 2026.6.1 copy, checked by
+# its SHA-256).
 $sdkfiles = @(
   @{ Path = 'rail_library\autogen\librail_release\librail_efr32xg24_gcc_release.a'; Text = $false;
-     Hash = 'DA19EB0EE0E947C7301EA08A697065ABC84CB6E663B8CC6852ED03934CF801B6' },
-  @{ Path = 'printf\src\iostream_printf.c'; Text = $true;
-     Hash = '73108C38FE53DB4FB4B04DAD8CF6C9E57245B2B41BAACD1962FFC44FE1B84826' },
-  @{ Path = 'printf\inc\iostream_printf.h'; Text = $true;
-     Hash = '0CB93C73894DEF2E40FD48F2D19499559B86A6D88C94535D1457FFB844A9B8E8' }
+     Hash = 'DA19EB0EE0E947C7301EA08A697065ABC84CB6E663B8CC6852ED03934CF801B6' }
 )
 function Get-SdkHash($file, $text) {
   $bytes = [System.IO.File]::ReadAllBytes($file)
