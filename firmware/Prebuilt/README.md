@@ -1,7 +1,7 @@
 # Prebuilt firmware
 
-`rc_rf_module_1.9.hex`: built by the author from this folder's sources on 25 November 2026 (1.9) and tested on his
-boards: the experimental Jeti Duplex mode (`docs/JETI.md`), and a setup and a bind stored in the new flash pages.
+`rc_rf_module_1.9.hex`: built by the author from this folder's sources (1.9; rebuilt on 30 November 2026 without the
+Silicon Labs MSLA printf file, see the licence note below) and tested on his boards: the experimental Jeti Duplex mode (`docs/JETI.md`), and a setup and a bind stored in the new flash pages.
 **Coming from 1.8 or earlier: set the module up and bind again after flashing, and use only the `setup/` files of
 this version** (see the changes below). Flash it with pyOCD over SWD, no toolchain needed:
 
@@ -11,6 +11,8 @@ python -m pyocd flash -t efr32mg24a420f1536im48 C:\dev\rc-rf-module\firmware\Pre
 
 ## Changes
 
+- **1.9, rebuilt 30 Nov 2026:** the same firmware, built with the project's own `log_putchar.c` in place of the SDK's
+  `iostream_printf.c`. Nothing changes in use; the hex no longer contains code under the Silicon Labs MSLA.
 - **1.9 (25 Nov 2026):**
   - **Jeti Duplex 2.4, experimental** (Prot 111, `docs/JETI.md`): transmitter and receiver roles, from EdgeTX, the
     Controller (1.6), `cfg` and the TX panel. The transmitter is a port of mpm-v2's Jeti code.
@@ -76,8 +78,8 @@ The full step-by-step guide, with the list of files: `docs/FLASHING_STLINK.md`.
 
 ## Licence of the hex files
 
-The firmware is under the GNU GPL v3 (see `LICENSE`). `rc_rf_module_1.9.hex` also contains Silicon Labs software:
-the RAIL radio library (Zlib) and parts used under the Silicon Labs Master Software License Agreement
-(https://www.silabs.com/about-us/legal/master-software-license-agreement). Those Silicon Labs parts may be used
-only as part of this firmware on Silicon Labs devices; they may not be extracted, redistributed on their own or
-reverse-engineered. The `setup/` files hold settings only, no Silicon Labs code.
+The firmware is under the GNU GPL v3 (see `LICENSE`, with its additional permission for the RAIL library).
+`rc_rf_module_1.9.hex` also contains Silicon Labs software under the Zlib licence: the RAIL radio library (which
+Silicon Labs supplies in binary form only) and the platform files of the Simplicity SDK; Arm CMSIS-Core
+(Apache-2.0) and the Tiny printf by Marco Paland (MIT). It contains no code under the Silicon Labs Master Software
+License Agreement. The licence notices are in `CREDITS.md`. The `setup/` files hold settings only, no Silicon Labs code.
