@@ -1,16 +1,31 @@
 # Prebuilt firmware
 
-`rc_rf_module_1.9.hex`: built by the author from this folder's sources (1.9; rebuilt on 30 November 2026 without the
-Silicon Labs MSLA printf file, see the licence note below) and tested on his boards: the experimental Jeti Duplex mode (`docs/JETI.md`), and a setup and a bind stored in the new flash pages.
-**Coming from 1.8 or earlier: set the module up and bind again after flashing, and use only the `setup/` files of
-this version** (see the changes below). Flash it with pyOCD over SWD, no toolchain needed:
+`rc_rf_module_2.0.hex`: built by the author from this folder's sources (2.0, 6 December 2026; one file for every
+board of the RF-BM-MG24 module kind, tools out) and tested on his boards. It contains no code under the Silicon Labs
+MSLA (see the licence note below). **Coming from 1.9: the stored setup and the binds are kept. Coming from 1.8 or
+earlier: set the module up and bind again after flashing, and use only the `setup/` files of this version** (see
+the changes below). Flash it with pyOCD over SWD, no toolchain needed:
 
 ```
-python -m pyocd flash -t efr32mg24a420f1536im48 C:\dev\rc-rf-module\firmware\Prebuilt\rc_rf_module_1.9.hex
+python -m pyocd flash -t efr32mg24a420f1536im48 C:\dev\rc-rf-module\firmware\Prebuilt\rc_rf_module_2.0.hex
 ```
 
 ## Changes
 
+- **2.0 (6 Dec 2026):**
+  - **One firmware for every board.** No build variants: the display and the 459 MHz radio (SX1278) are looked
+    for at power-up and used when fitted. The only build setting left is `MODULE_TOOLS` in `module_config.h`
+    (capture and test modes in or out; out in this hex).
+  - **TX panel v0.4** (`docs/TX_PANEL.md`): four buttons, a menu that shows only what the board has, and the
+    input found by itself: MULTI serial, or PPM on either input pin.
+  - **Rx Setup from the panel:** the plug-in module sets a receiver board up over one wire; the receiver
+    confirms by blinking both LEDs three times and restarts.
+  - **Setup page for the PC** (`tools/module_setup.html`, `docs/SETUP_PAGE.md`): the `cfg` commands from a
+    browser over a USB serial adapter.
+  - **Jeti v0.9** (`docs/JETI.md`): a receiver binds with the plug on connector 8; the transmitter's bind ends
+    when BIND goes off; telemetry to EdgeTX.
+  - **Controller 1.7:** the flying modes only.
+  - The setup page in flash is unchanged: the files in `setup/` are the same as for 1.9.
 - **1.9, rebuilt 30 Nov 2026:** the same firmware, built with the project's own `log_putchar.c` in place of the SDK's
   `iostream_printf.c`. Nothing changes in use; the hex no longer contains code under the Silicon Labs MSLA.
 - **1.9 (25 Nov 2026):**
@@ -66,7 +81,7 @@ python -m pyocd flash -t efr32mg24a420f1536im48 C:\dev\rc-rf-module\firmware\Pre
 To refresh it after a build and a bench test:
 
 ```
-Copy-Item C:\dev\rc-rf-module\firmware\cmake_gcc\build\base\rc_module_trx.hex C:\dev\rc-rf-module\firmware\Prebuilt\rc_rf_module_1.9.hex
+Copy-Item C:\dev\rc-rf-module\firmware\cmake_gcc\build\base\rc_module_trx.hex C:\dev\rc-rf-module\firmware\Prebuilt\rc_rf_module_2.0.hex
 ```
 
 ## Setting a board up with only an SWD programmer
@@ -79,7 +94,7 @@ The full step-by-step guide, with the list of files: `docs/FLASHING_STLINK.md`.
 ## Licence of the hex files
 
 The firmware is under the GNU GPL v3 (see `LICENSE`, with its additional permission for the RAIL library).
-`rc_rf_module_1.9.hex` also contains Silicon Labs software under the Zlib licence: the RAIL radio library (which
+`rc_rf_module_2.0.hex` also contains Silicon Labs software under the Zlib licence: the RAIL radio library (which
 Silicon Labs supplies in binary form only) and the platform files of the Simplicity SDK; Arm CMSIS-Core
 (Apache-2.0) and the Tiny printf by Marco Paland (MIT). It contains no code under the Silicon Labs Master Software
 License Agreement. The licence notices are in `CREDITS.md`. The `setup/` files hold settings only, no Silicon Labs code.
