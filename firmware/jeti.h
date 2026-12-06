@@ -1,5 +1,5 @@
 /*
- * jeti.h — "quasi" Jeti Duplex 2.4 for the rc_module_trx EFR32MG24 module (jeti.c v0.5, EXPERIMENTAL).
+ * jeti.h — "quasi" Jeti Duplex 2.4 for the rc_module_trx EFR32MG24 module (jeti.c v0.9, EXPERIMENTAL).
  *
  * Protocol 111 (mpm-v2's number), sub 0.   cfg name: duplex   (cfg tx duplex / cfg rx duplex)
  *
@@ -26,7 +26,7 @@
  *     RSSI here and the share of frames answered -> the log, and the encoder's telemetry frame (bay);
  *   - bind (BIND at power-up, or BIND while running): 150 ms on each channel in turn, a frame every 10 ms (5 x
  *     0x23, then 0x22 with channel data) to the broadcast address, until a receiver answers with its address
- *     (stored, rx_store slot 11) or 60 s have passed;
+ *     (stored, rx_store slot 11), BIND goes off (one held at power-up: 8 s at least) or 60 s have passed;
  *   - no input for 100 ms: sticks centred, throttle (channel 3) low. RANGE: low power.
  *   Not ported: 12 / 16 channels (the module has 8 inputs), the remote JETIBOX, the sensors' EX data.
  *
@@ -40,8 +40,8 @@
  *     and short address. The reply's type byte upper half is a guess (the frame's own), and whether a Jeti
  *     transmitter accepts the replies is NOT yet tested. RANGE held at power-up: no replies (listens only);
  *   - bind: BIND at power-up (or nothing bound): the first transmitter heard at -70 dBm or stronger; its 0x22
- *     frames are answered with our own address appended (the Jeti pairing); after 10 frames its short address and
- *     PAN are stored (rx_store slot 10). Afterwards only that transmitter is followed. A transmitter whose PAN no
+ *     frames are answered with our own address appended (the Jeti pairing); after 10 frames, and once a bind
+ *     frame has brought its PAN (or 8 s without one), its short address and PAN are stored (rx_store slot 10). Afterwards only that transmitter is followed. A transmitter whose PAN no
  *     frame carried (it sent 0x21 frames only) is followed without replies;
  *   - 8 channels -> servo outputs / SBUS / PPM as the other receiver roles; the DS-14's masked blocks are not read;
  *   - 0.5 s without a frame: search again; 1 s: failsafe (the stored preset, else hold). BIND pressed 0.3 s while

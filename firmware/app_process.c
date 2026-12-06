@@ -49,6 +49,10 @@
 #include "sl_gpio.h"
 #include "sl_device_gpio.h"
 #include "board.h"        // the board: module or Seeed XIAO MG24 (board_config.h)
+// One build for every board: the display and the 459 MHz radio are looked for at power-up, the input is MULTI or
+// PPM, whichever comes. The one build setting is in module_config.h: BUILD_TOOLS (capture tools, TX test, 459 MHz-only
+// modes) in or out.
+#include "module_config.h"
 #include "sl_code_classification.h"
 #include "em_device.h"
 #include "em_eusart.h"
@@ -222,16 +226,7 @@ static bay_frame_t   bay_boot;                  // the frame the role was chosen
 #include "cfg.c"       // the "cfg" command and the stored setup (flash page 0x08102000)
 #include "rx_setup.c"  // receiver setup over the air (RxSetup): setup packets on RLINK's PHY
 
-// TX panel (tx_panel.c, #included just before app_process_action): own display, three buttons, red / green LED
-#include "panel_config.h"   // TX panel build options: input (MULTI / PPM / MULTI + PPM) and 3 or 4 buttons
-#if PANEL_INPUT != PANEL_IN_MULTI && PANEL_INPUT != PANEL_IN_PPM && PANEL_INPUT != PANEL_IN_MULTI_PPM
-#error "panel_config.h: PANEL_INPUT must be PANEL_IN_MULTI, PANEL_IN_PPM or PANEL_IN_MULTI_PPM"
-#endif
-#if PANEL_BUTTONS != 3 && PANEL_BUTTONS != 4
-#error "panel_config.h: PANEL_BUTTONS must be 3 or 4"
-#endif
-#define PANEL_PPM_ONLY   (PANEL_INPUT == PANEL_IN_PPM)
-#define PANEL_MULTI_ONLY (PANEL_INPUT == PANEL_IN_MULTI)
+// TX panel (tx_panel.c, #included just before app_process_action): own display, four buttons, red / green LED
 static bool panel_on = false;                   // a display answered at power-up: transmitter only, set up from its buttons
 static bool panel_start(sl_rail_handle_t rh);
 static bool panel_bind_pin(void);
@@ -368,12 +363,6 @@ static void set_air_address(const uint8_t addr[4])
 // NVIC priority helps against that -- only a hardware capture is immune.
 static uint32_t ppm_cnt_mask = 0xFFFFFFFFu;     // TIMER0 counter span (TOP), for wrap-safe diffs
 static bool     ppm_sync_seen = false;
-// PPM on J3 RX (PA06) as well (1.5): a radio's bay pin 1 carries PPM or MULTI on the same wire. While a stored TX setup
-// waits for its input (bay_detect), PA06 also feeds TIMER0 CC1 (EXTI -> PRS ch 5); 3 PPM frames there and PRS ch 7
-// (TIMER0 CC0, the PPM capture above) is pointed at PA06 instead of PB01 for the rest of this power-up.
-static int32_t           ppm_pa06_int = -1;     // EXTI line of PA06 (-1: none)
-static volatile uint32_t ppm_pa06_syncs, ppm_pa06_edge;
-static bool              ppm_on_pa06;           // PPM is taken from PA06 (J3 RX) at this power-up
 
 static void ppm_capture(uint32_t now)           // now = the edge's captured time, 1 MHz ticks
 {
@@ -423,15 +412,24 @@ static void ppm_capture(uint32_t now)           // now = the edge's captured tim
   }
 }
 
+// PPM on J3 RX (PA06) as well: a radio's bay pin 1 carries PPM or MULTI on the same wire. While a stored TX setup
+// waits for its input (bay_detect), PA06 also feeds TIMER0 CC1 (EXTI -> PRS ch 5); 3 PPM sync gaps there and PRS ch 7
+// (TIMER0 CC0, the PPM capture above) is pointed at PA06 instead of PB01 for the rest of this power-up.
+static int32_t           ppm_pa06_int = -1;     // EXTI line of PA06 (-1: none)
+static volatile uint32_t ppm_pa06_syncs, ppm_pa06_edge, ppm_pa06_edges, ppm_pb01_edges;   // edges: diagnostics (BAY wait line)
+static bool              ppm_on_pa06;           // PPM is taken from PA06 (J3 RX) at this power-up
+
 void TIMER0_IRQHandler(void)              // one capture per PPM edge, ~45 x 9 per second
 {
   while (TIMER_IntGet(TIMER0) & TIMER_IF_CC0) {
     TIMER_IntClear(TIMER0, TIMER_IF_CC0);
+    ppm_pb01_edges++;
     ppm_capture(TIMER_CaptureGet(TIMER0, 0));
   }
   while (TIMER_IntGet(TIMER0) & TIMER_IF_CC1) {   // PPM looked for on PA06
     TIMER_IntClear(TIMER0, TIMER_IF_CC1);
     uint32_t now = TIMER_CaptureGet(TIMER0, 1);
+    ppm_pa06_edges++;
     uint32_t dt = (now - ppm_pa06_edge) & ppm_cnt_mask;
     ppm_pa06_edge = now;
     static uint8_t n; static bool bad;                // a PPM frame: 4..16 channels of 0.7..2.2 ms, then a gap
@@ -506,6 +504,58 @@ static void inputs_init(void)
   sl_gpio_set_pin_mode(&led_b,     SL_GPIO_MODE_PUSH_PULL, 0);
 }
 
+static void ppm_pa06_edge_cb(uint8_t interrupt_no, void *ctx) { (void)interrupt_no; (void)ctx; }   // never fires (PRS only)
+static void ppm_pa06_watch(bool on)             // TIMER0 CC1 <- PA06, for bay_detect
+{
+  if (on) {
+    if (ppm_pa06_int < 0) {
+      sl_gpio_t pa06 = { .port = BOARD_IN_PORT, .pin = BOARD_IN_PIN };   // board.h: PA06 on the module, PC07 (D7) on the XIAO
+      int32_t n = SL_GPIO_INTERRUPT_UNAVAILABLE;
+      if (sl_gpio_configure_external_interrupt(&pa06, &n, SL_GPIO_INTERRUPT_FALLING_EDGE,
+                                               (sl_gpio_irq_callback_t)ppm_pa06_edge_cb, NULL) != SL_STATUS_OK || n < 0) return;
+      ppm_pa06_int = n;
+      GPIO->IEN_CLR = (1u << (uint32_t)n);
+    }
+    PRS->ASYNC_CH[5].CTRL = PRS_ASYNC_CH_CTRL_FNSEL_A | PRS_ASYNC_CH_CTRL_SOURCESEL_GPIO
+                          | ((uint32_t)ppm_pa06_int << _PRS_ASYNC_CH_CTRL_SIGSEL_SHIFT);
+    TIMER_IntClear(TIMER0, TIMER_IF_CC1);       // CC1 itself was set up with CC0 in inputs_init (the timer runs now)
+    TIMER_IntEnable(TIMER0, TIMER_IEN_CC1);
+  } else {
+    TIMER_IntDisable(TIMER0, TIMER_IEN_CC1);
+    TIMER_IntClear(TIMER0, TIMER_IF_CC1);
+  }
+}
+static void ppm_use_pa06(void)                  // PPM from PA06 from now on: the PPM capture (PRS ch 7) follows that pin
+{
+  ppm_pa06_watch(false);
+  if (ppm_pa06_int < 0) return;
+  PRS->ASYNC_CH[7].CTRL = PRS_ASYNC_CH_CTRL_FNSEL_A | PRS_ASYNC_CH_CTRL_SOURCESEL_GPIO
+                        | ((uint32_t)ppm_pa06_int << _PRS_ASYNC_CH_CTRL_SIGSEL_SHIFT);
+  ppm_on_pa06 = true;
+}
+
+// TX panel, input "PPM only": which pin the PPM is on is found while the protocol already runs (ppm_pick_service).
+static bool     ppm_pick;                       // still looking
+static uint32_t ppm_pick_s0, ppm_pick_a0;       // ppm_syncs / ppm_pa06_syncs when the looking began
+static void ppm_pick_service(void)
+{
+  if (!ppm_pick) return;
+  if ((uint32_t)(ppm_syncs - ppm_pick_s0) >= 3u) {              // PPM on PB01: as it always was
+    ppm_pick = false; ppm_pa06_watch(false);
+#if defined(SL_CATALOG_APP_LOG_PRESENT)
+    app_log("PANEL PPM found on PB01\r\n");
+#endif
+  } else if ((uint32_t)(ppm_pa06_syncs - ppm_pick_a0) >= 3u) {  // PPM on J3 RX: the PPM capture follows that pin from now on
+    ppm_pick = false; ppm_use_pa06();
+#if BOARD_LOG_SHARES_IN
+    EUSART0->CMD = EUSART_CMD_RXDIS;                            // the command line stops listening: the pin carries PPM
+#endif
+#if defined(SL_CATALOG_APP_LOG_PRESENT)
+    app_log("PANEL PPM found on J3 RX (PA06, a radio's bay pin 1): PPM input from that pin, the command line off until the next power-up\r\n");
+#endif
+  }
+}
+
 static bool pin_low(const sl_gpio_t *p)
 {
   bool v = true;
@@ -533,7 +583,7 @@ static bool bind_in(void)  { return bind_held() || (bay_mode && bay_bind_now); }
 // The connector stays an input while the plug is in (a servo output into the plug's short would be a short);
 // once the plug has been out for RXP_FREE_US it becomes servo 8 again.
 #define RXP_FREE_US  300000u
-static const sl_gpio_t rxp_pin = { .port = SL_GPIO_PORT_B, .pin = 5 };   // servo connector 8 (servo_pins.h)
+static const sl_gpio_t rxp_pin = { .port = BOARD_PLUG_PORT, .pin = BOARD_PLUG_PIN };   // servo connector 8 (servo_pins.h, board.h)
 static bool     rxp_held;                       // the plug was in at power-up and connector 8 is still an input
 static uint32_t rxp_high_since;
 // The plug, read once at power-up before the role is chosen: it also makes a board a receiver (proto_start)
@@ -594,6 +644,7 @@ static bool cfg_map(uint8_t prot, uint8_t sub, bool rx, proto_t *p)
     case 0u:
       if (sub == 0u) { *p = PROTO_NRF24;  return true; }
       if (sub == 1u) { *p = PROTO_RLINK;  return true; }
+      if (!BUILD_TOOLS) return false;                                   // tools out: no 459 MHz-only mode, captures, TX test
       if (sub == 2u) { *p = rx ? PROTO_UKRX : PROTO_UKONLY; return true; }   // UK 459 MHz receiver / UK only TX (2.4 GHz idle)
       if (sub == 4u && rx) { *p = PROTO_DSMCAP; return true; }               // DSM capture tool
       if (sub == 6u) { *p = PROTO_JETICAP; return true; }                    // Jeti Duplex sniffer (jeti_cap.c): listens only
@@ -705,36 +756,6 @@ static void bay_restart(const char *why)
   NVIC_SystemReset();
 }
 
-static void ppm_pa06_edge_cb(uint8_t interrupt_no, void *ctx) { (void)interrupt_no; (void)ctx; }   // never fires (PRS only)
-static void ppm_pa06_watch(bool on)             // TIMER0 CC1 <- PA06, for bay_detect
-{
-  if (on) {
-    if (ppm_pa06_int < 0) {
-      sl_gpio_t pa06 = { .port = BOARD_IN_PORT, .pin = BOARD_IN_PIN };   // board.h: PA06 on the module, PC07 (D7) on the XIAO
-      int32_t n = SL_GPIO_INTERRUPT_UNAVAILABLE;
-      if (sl_gpio_configure_external_interrupt(&pa06, &n, SL_GPIO_INTERRUPT_FALLING_EDGE,
-                                               (sl_gpio_irq_callback_t)ppm_pa06_edge_cb, NULL) != SL_STATUS_OK || n < 0) return;
-      ppm_pa06_int = n;
-      GPIO->IEN_CLR = (1u << (uint32_t)n);
-    }
-    PRS->ASYNC_CH[5].CTRL = PRS_ASYNC_CH_CTRL_FNSEL_A | PRS_ASYNC_CH_CTRL_SOURCESEL_GPIO
-                          | ((uint32_t)ppm_pa06_int << _PRS_ASYNC_CH_CTRL_SIGSEL_SHIFT);
-    TIMER_IntClear(TIMER0, TIMER_IF_CC1);       // CC1 itself was set up with CC0 in inputs_init (the timer runs now)
-    TIMER_IntEnable(TIMER0, TIMER_IEN_CC1);
-  } else {
-    TIMER_IntDisable(TIMER0, TIMER_IEN_CC1);
-    TIMER_IntClear(TIMER0, TIMER_IF_CC1);
-  }
-}
-static void ppm_use_pa06(void)                  // PPM from PA06 from now on: the PPM capture (PRS ch 7) follows that pin
-{
-  ppm_pa06_watch(false);
-  if (ppm_pa06_int < 0) return;
-  PRS->ASYNC_CH[7].CTRL = PRS_ASYNC_CH_CTRL_FNSEL_A | PRS_ASYNC_CH_CTRL_SOURCESEL_GPIO
-                        | ((uint32_t)ppm_pa06_int << _PRS_ASYNC_CH_CTRL_SIGSEL_SHIFT);
-  ppm_on_pa06 = true;
-}
-
 // Encoder mode at power-up: wait for 3 good MULTI frames (*f = the latest), however long the encoder takes.
 // Both LEDs blink together while it waits; the log reminds every BAY_WAIT_LOG_MS.
 // Waits for the encoder's MULTI frames: true. ppm_too (a stored TX setup, F/S open): PPM frames on PB01, or on J3 RX
@@ -746,9 +767,9 @@ static bool bay_detect(sl_rail_handle_t rh, bay_frame_t *f, bool ppm_too)
 {
   uint32_t t0 = (uint32_t)sl_rail_get_time(rh), tl = t0, tlog = t0, tpol = t0;
   uint32_t s0 = ppm_syncs;
+  int32_t  ok0 = bay_diag[BAY_OK], good0 = bay_diag[BAY_GOOD];
   if (ppm_too) ppm_pa06_watch(true);                             // PPM on J3 RX counts too (a radio's bay pin 1)
   uint32_t a0 = ppm_pa06_syncs;
-  int32_t  ok0 = bay_diag[BAY_OK], good0 = bay_diag[BAY_GOOD];
   for (;;) {
     uint32_t now = (uint32_t)sl_rail_get_time(rh);
     if (bay_diag[BAY_OK] - ok0 >= 3 && bay_get(f)) { ppm_pa06_watch(false); return true; }  // 3 good frames: about 66 ms (EdgeTX 21 ms)
@@ -760,6 +781,7 @@ static bool bay_detect(sl_rail_handle_t rh, bay_frame_t *f, bool ppm_too)
     if (ppm_too && (uint32_t)(ppm_syncs - s0) >= 3u) { ppm_pa06_watch(false); return false; }   // 3 PPM frames: about 66 ms
     if (ppm_too && (uint32_t)(ppm_pa06_syncs - a0) >= 3u && bay_diag[BAY_OK] == ok0) { ppm_use_pa06(); return false; }   // PPM on J3 RX
     sl_cli_instances_tick();                                     // the "cfg" command works while we wait (programmer on J3)
+    panel_service(now);                                          // TX panel: display, buttons and LED while waiting
     if ((uint32_t)(now - tl) >= 150000u) { tl = now; led_a_toggle(); led_b_toggle(); }
 #if defined(SL_CATALOG_APP_LOG_PRESENT)
     if ((uint32_t)(now - tlog) >= BAY_WAIT_LOG_MS * 1000u) {
@@ -767,6 +789,9 @@ static bool bay_detect(sl_rail_handle_t rh, bay_frame_t *f, bool ppm_too)
       app_log("BAY still waiting for MULTI frames on PA06%s (%lu s), normal or inverted: serial output -> J3 RX? EdgeTX: External RF = MULTI, bay pin 1 -> J3 RX? bytes %ld, header %ld (last %02lX), parity/framing %ld\r\n",
               ppm_too ? " or PPM on PB01 / PA06" : "", (unsigned long)((uint32_t)(now - t0) / 1000000u), (long)bay_diag[BAY_BYTES], (long)bay_diag[BAY_HDR],
               (unsigned long)bay_diag[BAY_LASTHDR], (long)bay_diag[BAY_ERR]);
+      if (ppm_too) app_log("BAY PPM edges seen: PB01 %lu (frames %lu), PA06 %lu (PPM frames %lu, EXTI line %ld)\r\n",
+                           (unsigned long)ppm_pb01_edges, (unsigned long)(ppm_syncs - s0), (unsigned long)ppm_pa06_edges,
+                           (unsigned long)(ppm_pa06_syncs - a0), (long)ppm_pa06_int);
     }
 #endif
   }
@@ -870,7 +895,7 @@ static void bay_etx_telemetry(sl_rail_handle_t rh, uint32_t now, const bay_frame
   uint8_t kind = ETX_TEL_NONE;
   if (!bay_unsupported) {
     if (proto == PROTO_D8) kind = ETX_TEL_HUB;
-    else if (proto == PROTO_D16 || proto == PROTO_RLINK) kind = ETX_TEL_SPORT;
+    else if (proto == PROTO_D16 || proto == PROTO_RLINK || proto == PROTO_JETI) kind = ETX_TEL_SPORT;   /* Jeti: RSSI = the receiver's signal figure, RxBt */
   }
   etx_service(f, now, !bay_unsupported && !f->scan, kind, &t);
 }
@@ -1133,6 +1158,10 @@ static void proto_start(void)
     bool f = is_rx;                                 // the receiver side of each protocol
     // PC00 + PC01 = DSMX: transmitter (dsm_tx.c); + F/S = receiver (dsm_rx.c), like the other protocols; + PC02 = raw capture / sniffer (dsm_cap.c);
     // PC00 + PC01 + PC02 + F/S = TX test: continuous carrier for power measurement (tx_test.c)
+    if (!BUILD_TOOLS)                               // tools out: DSMX, RLINK, FrSky D8, D16, else nRF24 (no capture tools, no 459 MHz-only)
+      proto = (pin_low(&proto0_pin) && pin_low(&proto1_pin)) ? (f ? PROTO_DSMRX : PROTO_DSMTX)
+            : pin_low(&proto2_pin) ? PROTO_RLINK : pin_low(&proto0_pin) ? PROTO_D8 : pin_low(&proto1_pin) ? PROTO_D16 : PROTO_NRF24;
+    else
     proto = (pin_low(&proto0_pin) && pin_low(&proto1_pin))
           ? (pin_low(&proto2_pin) ? (f ? PROTO_TXTEST : PROTO_DSMCAP) : f ? PROTO_DSMRX : PROTO_DSMTX)
           : pin_low(&proto2_pin) ? (pin_low(&proto0_pin) ? PROTO_JETICAP                  // PC00 + PC02: Jeti sniffer (jeti_cap.c)
@@ -1172,15 +1201,14 @@ static void proto_start(void)
   // Encoder serial control: a transmitter (F/S open) with the RANGE jumper fitted at power-up - or a stored TX setup
   // with F/S low. It overrides every other jumper. A stored TX setup with F/S open (no jumpers) listens for both:
   // MULTI frames -> encoder control, PPM -> the stored protocol. Any other setting: exactly as before, no serial.
-  bool bay_auto = cfg_used && !is_rx && !fs && !(panel && PANEL_MULTI_ONLY);   // TX panel, MULTI only: no PPM
+  bool bay_auto = cfg_used && !is_rx && !fs;
   bay_listen = cfg_used ? (!is_rx) : (!fs && pin_low(&range_pin));
-#if defined(SL_CATALOG_APP_LOG_PRESENT)
-  if (panel && PANEL_MULTI_ONLY) app_log("PANEL input MULTI only: waiting for MULTI frames on J3 RX (PA06); PPM not used\r\n");
-#endif
-  if (panel && cfg_used && !is_rx && (PANEL_PPM_ONLY || (PANEL_INPUT == PANEL_IN_MULTI_PPM && cfg_boot.outputs == CFG_TXIN_PPM))) {   // TX panel, PPM only: PB01, no MULTI
+  if (panel && cfg_used && !is_rx && cfg_boot.outputs == CFG_TXIN_PPM) {   // TX panel, Input set to PPM only: no MULTI
     bay_listen = false;
+    ppm_pa06_watch(true);                         // a radio's bay puts its PPM on bay pin 1 = J3 RX (PA06), a module board on PB01:
+    ppm_pick = true; ppm_pick_s0 = ppm_syncs; ppm_pick_a0 = ppm_pa06_syncs;   // the pin that brings 3 PPM frames first is used (main loop)
 #if defined(SL_CATALOG_APP_LOG_PRESENT)
-    app_log("PANEL input PPM only: the stored protocol on PPM (PB01); J3 RX not listened to for MULTI\r\n");
+    app_log("PANEL input PPM only: the stored protocol on PPM, looked for on PB01 and on J3 RX (PA06, a radio's bay pin 1); MULTI not listened to\r\n");
 #endif
   }
   if (bay_listen) {
@@ -1290,10 +1318,12 @@ static void proto_start(void)
 #if BOARD == BOARD_XIAO_MG24
   app_log("BUILD " BOARD_NAME ": 2.4 GHz only, encoder control\r\n");
 #else
-  app_log("BUILD dual-serial: 2.4 GHz + SX1278 UK 459 MHz, encoder control, servo outputs PA07 PB04 PD04 PD05 PA00 PA08 PA09 PB05\r\n");
+  app_log("BUILD auto: 2.4 GHz, the 459 MHz radio (SX1278) used when fitted; encoder control; servo outputs PA07 PB04 PD04 PD05 PA00 PA08 PA09 PB05; tools %s\r\n", BUILD_TOOLS ? "in" : "out (the flying modes only)");
 #endif
 #endif
-  uk_have_sx = BOARD_HAS_SX1278 ? uk_probe(rh) : false;   // board.h: the XIAO build has no 459 MHz radio and leaves its pins alone
+  // The 459 MHz radio is looked for on every board, transmitter or receiver: fitted = the 459 MHz link beside the
+  // 2.4 GHz one (a transmitter: by its Opt single / dual), not fitted = 2.4 GHz alone.
+  uk_have_sx = BOARD_HAS_SX1278 ? uk_probe(rh) : false;
   if (uk_have_sx) {
     bool rx_role = is_rx && (nrf_rx_role || proto == PROTO_D8 || proto == PROTO_D16 || proto == PROTO_DSMRX || proto == PROTO_RLINK || proto == PROTO_SFHSS || proto == PROTO_FASST || proto == PROTO_JETI);
     if (proto == PROTO_UKRX) { /* the receiver role takes the SX1278 itself (uk_rx_start in the main loop) */ }
@@ -1318,7 +1348,7 @@ static void proto_start(void)
     }
   }
 #if defined(SL_CATALOG_APP_LOG_PRESENT)
-  else app_log("UK DUAL build but no SX1278 answered: 2.4 GHz only\r\n");
+  else app_log("UK no 459 MHz radio (SX1278) fitted: 2.4 GHz only\r\n");
 #endif
 
   if (proto == PROTO_NRF24 && !nrf_rx_role && !bay_unsupported) start_frame_timer();   // nRF24 TX; the RX roles, FrSky and RLINK run their own timing
@@ -1357,6 +1387,9 @@ void app_process_action(void)
       app_log("PPM frames=%lu period=%lu period_jit=%lu worst_jump=%u\r\n",
               (unsigned long)ppm_frames, (unsigned long)ppm_frame_period_us,
               (unsigned long)ppm_worst_period, (unsigned)ppm_worst_jump);
+      if (ppm_pick) app_log("PANEL still looking for PPM: edges on PB01 %lu (PPM frames %lu), on J3 RX / PA06 %lu (PPM frames %lu, EXTI line %ld)\r\n",
+                            (unsigned long)ppm_pb01_edges, (unsigned long)(ppm_syncs - ppm_pick_s0), (unsigned long)ppm_pa06_edges,
+                            (unsigned long)(ppm_pa06_syncs - ppm_pick_a0), (long)ppm_pa06_int);
       ppm_worst_jump = 0; ppm_worst_period = 0;   // per-second window
     }
   }
@@ -1364,6 +1397,7 @@ void app_process_action(void)
 
   if (!proto_started) { proto_start(); return; }
   if (bay_listen) bay_service(rh);   // encoder MULTI frames: BIND / RANGE, restarts, status line
+  ppm_pick_service();                // TX panel, PPM only: PB01 or J3 RX, whichever carries the PPM
   if (panel_on) panel_service((uint32_t)sl_rail_get_time(rh));   // TX panel: display, buttons, LED (a slice of display data per pass)
   if (bay_unsupported) {             // the encoder asked for a Prot / Sub this module does not have: RF off
     static uint32_t tb = 0;

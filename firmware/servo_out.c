@@ -60,7 +60,7 @@ static const sl_gpio_t *so_pin(uint8_t o)
 #if BOARD_FIXED_SBUS_PPM
   if (o == SO_PPM) return &so_ppm_pc03;                            /* board.h: PPM stays on PC03 */
 #else
-  if (o == SO_PPM) return (so_layout & RXOUT_PPM) ? &so_servo[6] : &so_ppm_pc03;
+  if (o == SO_PPM) return (so_layout & RXOUT_PPM) ? &so_servo[6] : (BOARD_PPM_ON_PC03 ? &so_ppm_pc03 : NULL);
 #endif
   if (o == 5u && (so_layout & RXOUT_SBUS)) return NULL;
   if (o == 6u && (so_layout & RXOUT_PPM))  return NULL;

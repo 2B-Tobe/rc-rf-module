@@ -2,7 +2,18 @@
 
 ## Author
 
-**Tobe (2B-Tobe)** — hardware, firmware, the RLINK, nRF24 and 459 MHz links, the Controller, the documentation.
+**Tobe (2B-Tobe)** — hardware, firmware, the RLINK, nRF24 and 459 MHz links, the Controller, the setup page, the
+documentation.
+
+## Thanks
+
+- **Mike Kitchen**, whose VintageTx encoders for vintage radio sets are where this work began, and the members of
+  the Mode Zero forum (mode-zero.uk) for years of shared know-how on bringing old transmitters back to life.
+- **Raphael Coeffic** (mpm-v2) for tracing the Jeti Duplex and Futaba FASST protocols and sharing his findings and
+  his sniffer; the Jeti and FASST modes here would not exist without them.
+- **Pascal Langer and the contributors of the DIY Multiprotocol TX Module**, and the **Deviation**, **EdgeTX** and
+  **OpenTX** projects, for the open descriptions and code that make third-party modules possible at all.
+- Everyone who tests a board and reports back.
 
 ## Firmware (`firmware/`) — GPL-3.0, with these components
 
@@ -72,5 +83,13 @@ are used here only to say what the module is built on. This project is not an of
 not endorsed by or affiliated with Silicon Labs.
 
 
-FrSky, ACCST, Spektrum, DSM2, DSMX, Futaba, S.BUS, Jeti, Lemon RX, OrangeRX and the other names used here
-belong to their owners and are used only to say which equipment the module talks to or was tested with.
+FrSky, ACCST, Spektrum, DSM2, DSMX, Futaba, S-FHSS, FASST, S.BUS, Jeti, Duplex, RadioMaster, Lemon RX, OrangeRX
+and the other names used here belong to their owners and are used only to say which equipment the module talks to
+or was tested with. This project is not affiliated with or endorsed by any of them. The modes were implemented
+from public descriptions and from the open-source projects listed above.
+
+## Disclaimer
+
+No warranty of any kind, as the licence says. The boards and the firmware carry no CE, UKCA, FCC or other approval;
+whoever builds and uses one is responsible for the radio rules where it is used and for safe operation. The modes
+marked experimental have not been tried against all original equipment. See the Disclaimer in `README.md`.

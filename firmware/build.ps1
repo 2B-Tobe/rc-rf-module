@@ -1,8 +1,11 @@
 # build.ps1 - builds rc_module_trx from a PowerShell prompt (Windows).
 #
 #   .\build.ps1        run it in the project folder, or give its full path
-#                      TX panel options (input, 3 or 4 buttons): panel_config.h, set before building
-#                      The board (the module, or a Seeed XIAO MG24): board_config.h, set before building
+#
+# One build fits every board: the firmware looks for the display and for the 459 MHz radio at power-up, and takes
+# MULTI or PPM, whichever arrives. There is one build setting, in module_config.h: MODULE_TOOLS (0 = the flying
+# modes only, 1 = with the capture tools, the TX test and the 459 MHz-only modes). The build prints it.
+# The board (the module, or a Seeed XIAO MG24) is in board_config.h.
 #
 # What it does:
 #   1. Marks app_process.c as changed. The protocol files (rlink.c, nrf24_rx.c,
@@ -27,8 +30,13 @@
 $ErrorActionPreference = 'Stop'
 $proj  = $PSScriptRoot
 
-# the TX panel options in panel_config.h, shown so the build says what it is
-Get-Content (Join-Path $proj 'panel_config.h') | Where-Object { $_ -match '^#define PANEL_(INPUT|BUTTONS) ' } | ForEach-Object { Write-Host ('Panel: ' + $_.Trim()) }
+# the one setting in module_config.h, shown so the build says what it is
+$line = Get-Content (Join-Path $proj 'module_config.h') | Where-Object { $_ -match '^#define MODULE_TOOLS\s+(\S+)' } | Select-Object -First 1
+if (-not $line) { throw "module_config.h: no line '#define MODULE_TOOLS ...' found." }
+[void]($line -match '^#define MODULE_TOOLS\s+(\S+)'); $tools = $Matches[1]
+if ($tools -ne '0' -and $tools -ne '1') { throw "module_config.h: MODULE_TOOLS is '$tools'; it must be 0 or 1." }
+Write-Host 'Build: AUTO - one firmware for every board (display, 459 MHz radio and input are found at power-up)'
+Write-Host ('Tools: ' + $(if ($tools -eq '1') { 'IN - capture modes, TX test, 459 MHz-only modes' } else { 'OUT - the flying modes only' }))
 # the board in board_config.h, shown so the build says what it is for
 $board = (Get-Content (Join-Path $proj 'board_config.h') | Where-Object { $_ -match '^#define BOARD\s+BOARD_' } | Select-Object -First 1)
 $xiao  = ($board -match 'BOARD_XIAO_MG24')

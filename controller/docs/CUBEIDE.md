@@ -27,7 +27,7 @@ other files in the Project Explorer.
 8. Right-click the project → **Run As → STM32 C/C++ Application**. The
    first time, CubeIDE opens the run configuration it found in the project
    (`RF Module Controller.launch`): press **OK**. It flashes the box and
-   starts it; the display shows `RF MODULE CONTROLLER v1.2` and then reads
+   starts it; the display shows `CONTROLLER v1.7` and then reads
    the module (or `No answer on J3` when none is connected).
 
 Later changes: edit, Build, Run As.

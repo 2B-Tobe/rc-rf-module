@@ -143,10 +143,12 @@ typedef struct { const char *key; uint8_t proto, sub; const char *tx, *rx; } cfg
 static const cfg_mode_t cfg_modes[] = {
   { "nrf24",  0u, 0u, "nRF24",                   "nRF24 receiver" },
   { "rlink",  0u, 1u, "RLINK",                   "RLINK receiver" },
+#if BUILD_TOOLS                                      /* tools out: no 459 MHz-only mode, no capture tools, no TX test */
   { "uk",     0u, 2u, "UK only (459 MHz)",       "UK 459 MHz receiver" },
   { "dsmcap", 0u, 4u, NULL,                      "DSM capture" },
   { "jeti",   0u, 6u, "Jeti capture",            "Jeti capture" },
   { "txtest", 0u, 7u, "TX test",                 NULL },
+#endif
   { "d8",     3u, 0u, "FrSky D8",                "FrSky D8 receiver" },
   { "sfhss",  21u, 0u, "Futaba S-FHSS (experimental)", "Futaba S-FHSS receiver (experimental)" },
   { "fasst", 110u, 0u, "Futaba FASST 10ch (experimental)", "FASST receiver (MiTo boards, experimental)" },

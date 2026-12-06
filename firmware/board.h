@@ -34,10 +34,16 @@
 #define BOARD_HAS_SX1278    0
 #define BOARD_HAS_PANEL     0
 #define BOARD_HAS_BIND_PLUG 0
+#define BOARD_PLUG_PORT     SL_GPIO_PORT_B
+#define BOARD_PLUG_PIN      5u
+#define BOARD_PPM_ON_PC03   1
 #define BOARD_HAS_ALARM_PIN 0
 #define BOARD_SERVO_MASK    0x00u              /* PWM servo outputs that have a pin (bit 0 = servo 1) */
 #define BOARD_FIXED_SBUS_PPM 1                 /* SBUS on PA03 and PPM on PC03 whatever the output layout */
 #else
+#define BOARD_PLUG_PORT     SL_GPIO_PORT_B     /* servo connector 8 = the bind plug (servo_pins.h) */
+#define BOARD_PLUG_PIN      5u
+#define BOARD_PPM_ON_PC03   1
 #define BOARD_NAME          "RF-BM-MG24 module"
 #define BOARD_IN_PORT       SL_GPIO_PORT_A
 #define BOARD_IN_PIN        6u

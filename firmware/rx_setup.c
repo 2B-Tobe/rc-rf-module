@@ -113,6 +113,7 @@ static void rxs_window(sl_rail_handle_t rh, uint32_t us)
   }
   rxs_rx_in = false;
   sl_rail_idle(rh, SL_RAIL_IDLE_ABORT, true);
+  (void)sl_rail_set_fixed_length(rh, SL_RAIL_SET_FIXED_LENGTH_INVALID);   /* the window's fixed length must not stay for the mode that starts now */
 #if defined(SL_CATALOG_APP_LOG_PRESENT)
   app_log("RXS no setup packets (%lu heard, %lu too weak): starting the stored mode, binding\r\n", (unsigned long)rxs_heard, (unsigned long)rxs_weak);
 #endif

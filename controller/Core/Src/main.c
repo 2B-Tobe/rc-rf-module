@@ -27,7 +27,7 @@
 #include "link.h"
 #include <string.h>
 
-#define VERSION "1.6"
+#define VERSION "1.7"
 
 /* ------------------------------------------------------------------ the module's modes, in Prot / Sub numbering */
 typedef struct {
@@ -37,10 +37,11 @@ typedef struct {
   bool has_option;         /* single / dual applies (a transmitter mode with a 2.4 GHz link) */
 } mode_t;
 
+/* 1.7: the flying modes only. The module's tools (UK-459 only, Jeti cap, TX test, DSM cap) are left out of its
+ * firmware by default (module_config.h, MODULE_TOOLS 0) and it refuses them; they are no longer offered here. */
 static const mode_t modes[] = {
   {  0, 0, "nRF24",     true,  true,  true  },
   {  0, 1, "RLINK",     true,  true,  true  },
-  {  0, 2, "UK-459",    true,  true,  false },
   {  3, 0, "FrSky D8",  true,  true,  true  },
   { 15, 0, "D16v1 EU",  true,  true,  true  },   /* ACCST D16 v1 EU-LBT */
   { 15, 1, "D16v2 EU",  true,  true,  true  },   /* ACCST D16 v2 EU-LBT */
@@ -51,9 +52,6 @@ static const mode_t modes[] = {
   { 21, 0, "S-FHSS",    true,  true,  true  },   /* Futaba S-FHSS; experimental */
   { 110, 0, "FASST",    true,  true,  true  },   /* Futaba FASST 10ch; receiver: for a transmitter board of this kind; experimental */
   { 111, 0, "Jeti",     true,  true,  true  },   /* quasi Jeti Duplex (mpm-v2's number); experimental */
-  {  0, 6, "Jeti cap",  true,  true,  false },
-  {  0, 7, "TX test",   true,  false, false },
-  {  0, 4, "DSM cap",   false, true,  false },
 };
 #define MODE_COUNT ((int)(sizeof modes / sizeof modes[0]))
 

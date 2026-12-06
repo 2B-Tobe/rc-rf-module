@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RF Module Setup</title>
+<!--
+  RF Module Setup - sets an EFR32 RF module up as receiver or transmitter over its J3 serial connector.
+  One file, nothing to install: open it in Edge or Chrome on a PC and connect a 3.3 V USB serial adapter.
+  It sends the module's own "cfg" commands at 115200 baud and shows the module's replies.
+  Part of https://github.com/2B-Tobe/rc-rf-module (tools/module_setup.html). Version 1.0.
+  Copyright (C) 2026 Tobe. GNU General Public License v3 or later; no warranty. See LICENSE in the repository.
+-->
+<style>
+  :root {
+    --bg: #f4f5f2; --panel: #ffffff; --ink: #1c2420; --muted: #5d6963; --line: #d5dad4;
+    --accent: #1f6f5c; --accent-ink: #ffffff; --ok: #1f7a3d; --okbg: #e3f3e7; --bad: #a3271c; --badbg: #fbe6e3;
+    --warn: #8a5a00; --warnbg: #fdf1d7; --logbg: #10161a; --logink: #cfd8d3; --logcfg: #8fe0b0; --logsent: #f0c36a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #121715; --panel: #1b2220; --ink: #e6ece8; --muted: #9aa7a0; --line: #2f3936;
+      --accent: #3fa58c; --accent-ink: #08110e; --ok: #6fd08e; --okbg: #183222; --bad: #ff9a8c; --badbg: #3a1c18;
+      --warn: #f0c36a; --warnbg: #33290f; --logbg: #0b0f11;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 1.45rem; margin: 0 0 2px; letter-spacing: .01em; }
+  .sub { color: var(--muted); margin: 0 0 18px; font-size: .95rem; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 170px; flex: 1; }
+  label { font-size: .85rem; color: var(--muted); }
+  select, input[type=text] { font: inherit; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); width: 100%; }
+  button { font: inherit; padding: 9px 16px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: var(--bg); padding: 9px 18px; }
+  .seg button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .state { display: inline-flex; align-items: center; gap: 8px; font-size: .95rem; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--ok); }
+  .cmd { font-family: Consolas, "Cascadia Mono", monospace; font-size: .95rem; background: var(--bg); border: 1px dashed var(--line); border-radius: 7px; padding: 8px 10px; margin-top: 12px; overflow-wrap: anywhere; }
+  .cmd span { color: var(--muted); font-family: inherit; }
+  .result { border-radius: 7px; padding: 10px 12px; margin-top: 12px; font-size: .97rem; display: none; }
+  .result.ok { display: block; background: var(--okbg); color: var(--ok); border: 1px solid var(--ok); }
+  .result.bad { display: block; background: var(--badbg); color: var(--bad); border: 1px solid var(--bad); }
+  .result.wait { display: block; background: var(--warnbg); color: var(--warn); border: 1px solid var(--warn); }
+  .note { background: var(--warnbg); color: var(--warn); border: 1px solid var(--warn); border-radius: 7px; padding: 10px 12px; font-size: .93rem; margin-bottom: 14px; }
+  #log { background: var(--logbg); color: var(--logink); font: 13px/1.4 Consolas, "Cascadia Mono", monospace; border-radius: 7px; padding: 10px; height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #log .cfg { color: var(--logcfg); }
+  #log .sent { color: var(--logsent); }
+  table { border-collapse: collapse; font-size: .93rem; }
+  td, th { text-align: left; padding: 3px 14px 3px 0; }
+  th { color: var(--muted); font-weight: 600; }
+  details summary { cursor: pointer; color: var(--muted); font-size: .93rem; }
+  .gap { margin-top: 12px; }
+  .small { font-size: .88rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>RF Module Setup</h1>
+  <p class="sub">Sets a module up as receiver or transmitter over its J3 connector. 115200 baud.</p>
+
+  <div id="nosupport" class="note" hidden>
+    This browser cannot use serial ports. Open this page in <b>Microsoft Edge</b> or <b>Google Chrome</b> on a PC.
+  </div>
+
+  <section>
+    <h2>1. Connect</h2>
+    <div class="row">
+      <button id="connect" class="primary">Connect…</button>
+      <button id="disconnect" disabled>Disconnect</button>
+      <div class="state"><span id="dot" class="dot"></span><span id="state">Not connected</span></div>
+    </div>
+    <details class="gap">
+      <summary>Wiring</summary>
+      <table class="gap">
+        <tr><th>USB adapter (3.3 V)</th><th>Module J3</th></tr>
+        <tr><td>GND</td><td>pin 1 (GND)</td></tr>
+        <tr><td>RX</td><td>pin 2 (TX)</td></tr>
+        <tr><td>TX</td><td>pin 3 (RX)</td></tr>
+      </table>
+      <p class="small">The adapter must be set to 3.3 V logic. A transmitter with its input connected refuses a setup: unplug its input first.</p>
+    </details>
+  </section>
+
+  <section>
+    <h2>2. Choose</h2>
+    <div class="row">
+      <div class="field" style="flex:0 0 auto; min-width:0">
+        <label id="rolelabel">Role</label>
+        <div class="seg" role="group" aria-labelledby="rolelabel">
+          <button id="role-rx" aria-pressed="true">Receiver</button>
+          <button id="role-tx" aria-pressed="false">Transmitter</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="mode">Mode</label>
+        <select id="mode"></select>
+      </div>
+      <div class="field" id="outfield">
+        <label for="out">Outputs</label>
+        <select id="out">
+          <option value="8pwm">8 PWM</option>
+          <option value="5sbus">5 PWM + SBUS</option>
+          <option value="5ppm">5 PWM + PPM</option>
+          <option value="5both">5 PWM + SBUS + PPM</option>
+        </select>
+      </div>
+      <div class="field" id="optfield" hidden>
+        <label for="opt">459 MHz link</label>
+        <select id="opt">
+          <option value="single">Single: 2.4 GHz only</option>
+          <option value="dual">Dual: with 459 MHz</option>
+        </select>
+      </div>
+    </div>
+    <p class="small gap" id="outhelp">SBUS comes out on servo connector 6, PPM on connector 7; the other servo connectors stay PWM.</p>
+    <div class="cmd"><span>Command: </span><b id="preview"></b></div>
+  </section>
+
+  <section>
+    <h2>3. Send</h2>
+    <div class="row">
+      <button id="send" class="primary" disabled>Send setup</button>
+      <button id="show" disabled>Read stored setup</button>
+      <button id="bind" disabled>Bind</button>
+      <button id="clear" disabled>Clear setup</button>
+    </div>
+    <div id="result" class="result" role="status"></div>
+    <p class="small gap">A stored setup is confirmed by the reply here and by both LEDs on the module blinking slowly three times; the module then restarts. Both LEDs alternating fast means it refused.</p>
+  </section>
+
+  <section>
+    <h2>Module log</h2>
+    <div id="log" aria-label="Module log"></div>
+    <div class="row gap">
+      <div class="field"><label for="manual">Type a command</label><input id="manual" type="text" placeholder="cfg show" autocomplete="off" spellcheck="false"></div>
+      <button id="manualsend" disabled>Send</button>
+      <button id="clearlog">Clear log</button>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  // The flying modes: [label, Prot, Sub, receiver too?]. The same numbers as the module's menu and the Controller.
+  const MODES = [
+    ['nRF24',        0, 0, true],
+    ['RLINK',        0, 1, true],
+    ['FrSky D8',     3, 0, true],
+    ['D16 v1 EU',   15, 0, true],
+    ['D16 v2 EU',   15, 1, true],
+    ['D16 v1 FCC',  15, 2, true],
+    ['D16 v2 FCC',  15, 3, true],
+    ['D16 FCC 8ch', 15, 5, true],
+    ['DSMX',         6, 2, true],
+    ['S-FHSS',      21, 0, true],
+    ['FASST',      110, 0, true],
+    ['Jeti',       111, 0, true],
+  ];
+  const $ = id => document.getElementById(id);
+  const enc = new TextEncoder();
+  let port = null, reader = null, writer = null, reading = false, role = 'rx', pending = null, pendTimer = 0, lineBuf = '';
+
+  if (!('serial' in navigator)) { $('nosupport').hidden = false; $('connect').disabled = true; }
+
+  function fillModes() {
+    const keep = $('mode').value;
+    $('mode').innerHTML = '';
+    for (const [label, p, s, rx] of MODES) {
+      if (role === 'rx' && !rx) continue;
+      const o = document.createElement('option');
+      o.value = p + ' ' + s; o.textContent = label + '   (' + p + ' / ' + s + ')';
+      $('mode').appendChild(o);
+    }
+    if ([...$('mode').options].some(o => o.value === keep)) $('mode').value = keep;
+  }
+  function command() {
+    return role === 'rx' ? 'cfg rx ' + $('mode').value + ' ' + $('out').value
+                         : 'cfg tx ' + $('mode').value + ' ' + $('opt').value;
+  }
+  function refresh() {
+    $('outfield').hidden = role !== 'rx'; $('optfield').hidden = role !== 'tx'; $('outhelp').hidden = role !== 'rx';
+    $('role-rx').setAttribute('aria-pressed', role === 'rx'); $('role-tx').setAttribute('aria-pressed', role === 'tx');
+    $('preview').textContent = command();
+  }
+  function setRole(r) { role = r; fillModes(); refresh(); }
+  $('role-rx').onclick = () => setRole('rx');
+  $('role-tx').onclick = () => setRole('tx');
+  for (const id of ['mode', 'out', 'opt']) $(id).onchange = refresh;
+
+  function connected(on) {
+    for (const id of ['send', 'show', 'bind', 'clear', 'manualsend', 'disconnect']) $(id).disabled = !on;
+    $('connect').disabled = on || !('serial' in navigator);
+    $('dot').classList.toggle('on', on);
+    $('state').textContent = on ? 'Connected, 115200 baud' : 'Not connected';
+  }
+  function result(kind, text) { const r = $('result'); r.className = 'result ' + kind; r.textContent = text; }
+
+  function logLine(text, cls) {
+    const log = $('log'), stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+    const d = document.createElement('div');
+    if (cls) d.className = cls;
+    d.textContent = text;
+    log.appendChild(d);
+    while (log.childNodes.length > 1500) log.removeChild(log.firstChild);
+    if (stick) log.scrollTop = log.scrollHeight;
+  }
+
+  // One line from the module. CFG lines are its answers to a command.
+  function onLine(line) {
+    const t = line.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trimEnd();
+    if (!t.trim()) return;
+    const at = t.indexOf('CFG ');
+    logLine(t, at >= 0 ? 'cfg' : '');
+    if (at < 0 || !pending) return;
+    const msg = t.slice(at + 4);
+    if (/^stored:/.test(msg) && pending.kind === 'set') done('ok', 'Stored: ' + msg.replace(/^stored:\s*/, '') + '. The module restarts with it.');
+    else if (/^stored:/.test(msg) && pending.kind === 'show') done('ok', 'Stored setup: ' + msg.replace(/^stored:\s*/, ''));
+    else if (/^nothing stored/.test(msg) && pending.kind === 'show') done('ok', 'Nothing is stored: the jumpers decide.');
+    else if (/^bind: restarting/.test(msg)) done('ok', 'Bind started: the module restarts and binds for 8 s.');
+    else if (/^cleared/.test(msg)) done('ok', 'Setup cleared. The module restarts.');
+    else if (/refused|unknown|is not a|failed|usage/.test(msg)) done('bad', 'The module said: ' + msg);
+  }
+  function done(kind, text) { clearTimeout(pendTimer); pending = null; result(kind, text); }
+
+  async function readLoop() {
+    const dec = new TextDecoder();
+    reading = true;
+    try {
+      while (reading) {
+        const { value, done: end } = await reader.read();
+        if (end) break;
+        lineBuf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = lineBuf.search(/[\r\n]/)) >= 0) { onLine(lineBuf.slice(0, i)); lineBuf = lineBuf.slice(i + 1); }
+        if (lineBuf.length > 600) { onLine(lineBuf); lineBuf = ''; }
+      }
+    } catch (e) {
+      logLine('[serial read stopped: ' + e.message + ']', 'sent');
+    }
+    reading = false;
+  }
+
+  async function send(text, kind) {
+    if (!writer) return;
+    try {
+      // A new line first ends whatever the module's command line holds; a short pause; then the command by itself.
+      await writer.write(enc.encode('\r\n'));
+      await new Promise(r => setTimeout(r, 150));
+      if (kind) {                                   // before the command goes out: the reply may come at once
+        pending = { kind };
+        result('wait', 'Sent: ' + text + '   Waiting for the module…');
+        clearTimeout(pendTimer);
+      }
+      logLine('> ' + text, 'sent');
+      await writer.write(enc.encode(text + '\r\n'));
+      if (kind && pending) {
+        pendTimer = setTimeout(() => { if (pending) { pending = null; result('bad', 'No reply from the module. Check the three wires (adapter TX to J3 pin 3, adapter RX to J3 pin 2, GND), the 3.3 V setting and that the module has power.'); } }, 4000);
+      }
+    } catch (e) {
+      result('bad', 'Could not send: ' + e.message);
+    }
+  }
+
+  $('connect').onclick = async () => {
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none' });
+      reader = port.readable.getReader(); writer = port.writable.getWriter();
+      connected(true); result('', ''); logLine('[connected]', 'sent');
+      readLoop();
+    } catch (e) {
+      if (e.name !== 'NotFoundError') result('bad', 'Could not open the port: ' + e.message + ' (is PuTTY or another program using it?)');
+      port = null;
+    }
+  };
+  async function disconnect() {
+    reading = false;
+    try { if (reader) { await reader.cancel(); reader.releaseLock(); } } catch (e) {}
+    try { if (writer) { writer.releaseLock(); } } catch (e) {}
+    try { if (port) await port.close(); } catch (e) {}
+    port = reader = writer = null; connected(false); logLine('[disconnected]', 'sent');
+  }
+  $('disconnect').onclick = disconnect;
+  if ('serial' in navigator) navigator.serial.addEventListener('disconnect', e => { if (e.target === port) disconnect(); });
+
+  $('send').onclick = () => send(command(), 'set');
+  $('show').onclick = () => send('cfg show', 'show');
+  $('bind').onclick = () => send('cfg bind', 'bind');
+  // Clear asks once more on the button itself.
+  let clearArmed = 0;
+  $('clear').onclick = () => {
+    if (!clearArmed) {
+      $('clear').textContent = 'Really clear? Click again';
+      clearArmed = setTimeout(() => { clearArmed = 0; $('clear').textContent = 'Clear setup'; }, 4000);
+    } else {
+      clearTimeout(clearArmed); clearArmed = 0; $('clear').textContent = 'Clear setup';
+      send('cfg clear', 'clear');
+    }
+  };
+  $('manualsend').onclick = () => { const v = $('manual').value.trim(); if (v) { send(v, /^cfg\b/.test(v) ? (/^cfg\s*(show)?$/.test(v) ? 'show' : 'set') : null); $('manual').value = ''; } };
+  $('manual').onkeydown = e => { if (e.key === 'Enter' && !$('manualsend').disabled) $('manualsend').click(); };
+  $('clearlog').onclick = () => { $('log').innerHTML = ''; };
+
+  setRole('rx'); connected(false);
+})();
+</script>
+</body>
+</html>

@@ -69,7 +69,6 @@ If the link comes up inside the 8 s, the receiver also stores that moment's posi
 |---|---|---|---|
 | nRF24 | yes | yes | 0 / 0 |
 | RLINK | yes | yes | 0 / 1 |
-| UK-459 | 459 MHz only, 2.4 GHz off | 459 MHz receiver | 0 / 2 |
 | FrSky D8 | yes | yes | 3 / 0 |
 | D16v1 EU | D16 v1 EU-LBT | yes | 15 / 0 |
 | D16v2 EU | D16 v2 EU-LBT | yes | 15 / 1 |
@@ -80,9 +79,6 @@ If the link comes up inside the 8 s, the receiver also stores that moment's posi
 | S-FHSS | yes, experimental | yes, experimental | 21 / 0 |
 | FASST | yes, experimental | this kind of board, experimental | 110 / 0 |
 | Jeti | yes, experimental | yes, experimental | 111 / 0 |
-| Jeti cap | tool | tool | 0 / 6 |
-| TX test | carrier | — | 0 / 7 |
-| DSM cap | — | tool | 0 / 4 |
 
 The list skips what the chosen role cannot do. Opt applies to transmitter modes with a 2.4 GHz link, Out to receivers.
 The box stores these numbers, the same Prot / Sub / Opt as a transmitter's serial frames: a receiver set up here

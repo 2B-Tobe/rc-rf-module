@@ -1,4 +1,4 @@
-/* jeti.c — see jeti.h.  #included into app_process.c.   v0.5 (EXPERIMENTAL)
+/* jeti.c — see jeti.h.  #included into app_process.c.   v0.9 (EXPERIMENTAL)
  * The framing (header, scrambler, hop list, channel slots, the bind sequence) follows mpm-v2's src/core/jeti_frame.c
  * and src/mpm/proto_jeti.c by Raphael Coeffic (GPL v3); checked against captures of a Jeti TU2 module. */
 #include "jeti.h"
@@ -150,7 +150,7 @@ static void jeti_from_id(uint32_t id, uint16_t *pan, uint16_t *sh, uint8_t *ring
 #include "servo_out.h"
 #include "sbus_out.h"
 
-#define JQ_VERSION           "v0.5"
+#define JQ_VERSION           "v0.9"
 #define JQ_TX_POWER_DDBM     200
 #define JQ_RANGE_POWER_DDBM  (-100)
 #define JQ_LOG_US            5000000u
@@ -179,6 +179,7 @@ static void jeti_from_id(uint32_t id, uint16_t *pan, uint16_t *sh, uint8_t *ring
 #define JT_BIND_BOOT         5u           /* 0x23 frames first on each channel */
 #define JT_BIND_TIMEOUT_US   60000000u
 #define JT_LINK_US           1000000u     /* a reply within this: linked */
+#define JT_BIND_MIN_US       8000000u     /* a bind held at power-up runs at least this long */
 
 /* receiver */
 #define JR_DWELL_US          220000u      /* search: per channel (TU2 captures on one ring channel: a frame every 100 ms, gaps to 200 ms) */
@@ -191,6 +192,7 @@ static void jeti_from_id(uint32_t id, uint16_t *pan, uint16_t *sh, uint8_t *ring
 #define JR_REPLY_HOLD_US     6000u        /* after the frame's SFD: stay on its channel (the reply) */
 #define JR_BIND_RSSI_DBM     (-70)
 #define JR_BIND_FRAMES       10u
+#define JR_BIND_NOPAN_US     8000000u     /* bind: this long without a bind frame (0x22) from the candidate: taken without its PAN */
 #define JR_BIND_TIMEOUT_US   8000000u
 #define JR_FS_PRESS_US       300000u
 #define JR_TRIM_US           0            /* added to every channel at the outputs (a Jeti module fed 1500 us sends slot -1 = 1500 us: no trim needed) */
@@ -233,7 +235,7 @@ static uint32_t jt_replies, jt_bind_since, jt_last_sent, jt_last_replies, jt_rep
 static uint16_t jt_volt;                  /* the receiver's voltage, 10 mV */
 static uint8_t  jt_signal;                /* the receiver's signal level byte */
 static int8_t   jt_rssi;
-static bool     jt_bind_armed;
+static bool     jt_bind_armed, jt_bind_live;   /* live: started while running (frames' BIND, the panel): ends when BIND goes off */
 
 /* receiver state */
 static uint8_t  jr_state;                 /* 0 bind, 1 search, 2 link */
@@ -245,6 +247,7 @@ static uint32_t jr_step0;                 /* start of the step of the last frame
 static uint32_t jr_hold;                  /* stay on the channel until then (the reply), 0 = no */
 static uint32_t jr_dwell_us, jr_bind_since, jr_last_rx, jr_last_t, jr_btn_since, jr_sbus_us, jr_frames, jr_other, jr_resyncs;
 static uint32_t jr_reply_n, jr_reply_late;
+static uint32_t jr_cand_t;                /* bind: when the candidate was first heard */
 static volatile uint32_t jr_reply_sent, jr_reply_busy;
 static uint16_t jr_out_us[8], jr_fs_us[8];
 static int8_t   jr_rssi;
@@ -454,6 +457,10 @@ bool jeti_start(sl_rail_handle_t rh, const volatile uint16_t *ch_us, bool range_
 
   JQ_TRACE("JQ start 1: role %s, radio to idle\r\n", rx_role ? "rx" : "tx");
   sl_rail_idle(rh, SL_RAIL_IDLE_ABORT, true);
+  /* v0.9: 802.15.4 frames carry their own length. A fixed length set earlier stays in RAIL until it is taken back,
+     and the bind-plug setup window (rx_setup.c) sets one: with it left on, not one frame was received, so a
+     receiver started with the bind plug could not bind in this mode. */
+  (void)sl_rail_set_fixed_length(rh, SL_RAIL_SET_FIXED_LENGTH_INVALID);
   sl_rail_ieee802154_config_t cfg;                            /* as jeti_cap.c: no addresses, no auto-ACK, promiscuous */
   memset(&cfg, 0, sizeof(cfg));
   cfg.p_addresses = NULL;
@@ -504,7 +511,7 @@ bool jeti_start(sl_rail_handle_t rh, const volatile uint16_t *ch_us, bool range_
   jt_lqi_frames = 0; jt_lqi_replies = 0; jt_lqi_sent = 0; jt_lqi_rx = 0; jt_lqi_tx = 0;
   jt_volt = 0; jt_signal = 0; jt_rssi = 0; jt_dwell = 0; jt_bind_ch = jt_ring[0];
   jt_rnd = id ^ jq_now();
-  jt_bind = bind_held; jt_bind_armed = !bind_held; jt_bind_since = jq_now();
+  jt_bind = bind_held; jt_bind_armed = !bind_held; jt_bind_live = false; jt_bind_since = jq_now();
   sl_rail_set_tx_power_dbm(rh, range_low ? JQ_RANGE_POWER_DDBM : JQ_TX_POWER_DDBM);
 #if defined(SL_CATALOG_APP_LOG_PRESENT)
   app_log("JQ boot jeti " JQ_VERSION " transmitter (quasi Jeti Duplex, experimental): PAN %04X short %04X, ring ch %u %u %u %u %u (sweeping), a frame every 20 ms, 8 channels, receiver %s%04X/%04X, power %s (RAIL set %d ddBm); cfg_err=%ld\r\n",
@@ -539,9 +546,20 @@ void jeti_input(bool input_present)
 void jeti_bind(bool want)                                     /* transmitter: BIND from the pin or the encoder, while running */
 {
   if (!jq_run || jq_rx) return;
-  if (!want) { jt_bind_armed = true; return; }
+  if (!want) {
+    jt_bind_armed = true;
+    /* BIND off: the bind ends too (v0.8; before, it ran on until a receiver answered or 60 s had passed, with no data
+     * frames meanwhile). One held at power-up runs at least JT_BIND_MIN_US, as the other modes' 8 s */
+    if (jt_bind && (jt_bind_live || (jq_now() - jt_bind_since) >= JT_BIND_MIN_US)) {
+      jt_bind = false; jt_bind_live = false;
+#if defined(SL_CATALOG_APP_LOG_PRESENT)
+      app_log("JQ tx bind: BIND off, no receiver answered; data frames to %04X/%04X\r\n", (unsigned)jt_rx_pan, (unsigned)jt_rx_short);
+#endif
+    }
+    return;
+  }
   if (!jt_bind_armed || jt_bind) return;
-  jt_bind_armed = false;
+  jt_bind_armed = false; jt_bind_live = true;
   CORE_DECLARE_IRQ_STATE; CORE_ENTER_CRITICAL();
   jt_dwell = 0; jt_bind_ch = jt_ring[jt_si]; jt_bind = true;
   CORE_EXIT_CRITICAL();
@@ -557,7 +575,7 @@ void jeti_telem(uint32_t now, jeti_telem_t *t)                /* transmitter: wh
   if (!jq_run || jq_rx) return;
   t->binding = jt_bind;
   t->bound = jt_rx_short != 0xFFFFu;
-  t->link = jt_reply_t != 0u && (now - jt_reply_t) <= JT_LINK_US;
+  t->link = jt_reply_t != 0u && (int32_t)(now - jt_reply_t) <= (int32_t)JT_LINK_US;
   t->rssi_tx = jt_rssi; t->signal = jt_signal; t->lq = jt_lqi_rx; t->vbat_10mv = jt_volt;
 }
 
@@ -597,7 +615,7 @@ void jeti_action(void)                                        /* transmitter: ev
 
   /* LED_B: steady with input, slow blink without (fast: bind); LED_A: steady while the receiver answers, else toggles per 20 frames */
   static uint32_t tb = 0; static uint32_t la = 0;
-  bool link = jt_reply_t != 0u && (now - jt_reply_t) <= JT_LINK_US;
+  bool link = jt_reply_t != 0u && (int32_t)(now - jt_reply_t) <= (int32_t)JT_LINK_US;
   if (jq_input && !jt_bind) sl_gpio_set_pin(&jq_led_b);
   else if ((now - tb) > (jt_bind ? 100000u : 500000u)) { tb = now; sl_gpio_toggle_pin(&jq_led_b); }
   if (link) sl_gpio_set_pin(&jq_led_a);
@@ -654,7 +672,7 @@ static void jt_reply(const uint8_t *plain, uint8_t len, int8_t rssi, uint32_t no
 }
 
 /* ============================== the receiver role ============================== */
-bool jeti_rx_fresh(uint32_t now, uint32_t within_us) { return jr_last_rx != 0u && (now - jr_last_rx) <= within_us; }
+bool jeti_rx_fresh(uint32_t now, uint32_t within_us) { return jr_last_rx != 0u && (int32_t)(now - jr_last_rx) <= (int32_t)within_us; }   /* signed: a frame stamped in this very pass may read 1 us ahead */
 
 static void jr_listen(uint8_t ch)                             /* ch 0..15 */
 {
@@ -689,6 +707,7 @@ static void jr_start(bool bind_held)
   servo_out_init(); servo_out_source(jr_out_us);
   sbus_init();
   r_vb_init(now);                                             /* the receiver's battery (rlink.c: the divider on PA04), for the replies */
+  sl_rail_set_tx_power_dbm(jq_rail, JQ_TX_POWER_DDBM);        /* the replies at full power, as the transmitter's frames (until v0.5: whatever the start-up left, the minimum) */
 #if defined(SL_CATALOG_APP_LOG_PRESENT)
   app_log("JQ boot jeti " JQ_VERSION " receiver (quasi Jeti Duplex, experimental): own address %04X/%04X, %s%s, replies %s, failsafe %s; channels 11..26; cfg_err=%ld\r\n",
           (unsigned)jq_pan, (unsigned)jq_short, jr_have ? "bound" : "not bound", bind_held ? ", BIND held: binding" : "",
@@ -742,7 +761,8 @@ static void jr_frame(const uint8_t *plain, uint8_t len, uint32_t t, int8_t rssi,
   bool pairing = false;
   if (jr_state == 0u) {                                       /* bind: a strong transmitter becomes the candidate */
     if (rssi < JR_BIND_RSSI_DBM) return;
-    jr_cand = fr.tx_short; jr_cand_pan = fr.tx_pan; jr_hits = 0; jr_binding = true;
+    jr_cand = fr.tx_short; jr_hits = 0; jr_binding = true; jr_cand_t = now;
+    jr_cand_pan = fr.tx_pan ? fr.tx_pan : (jr_have && fr.tx_short == jr_tx) ? jr_tx_pan : 0u;   /* the transmitter it had: its PAN is known */
   } else if (jr_binding) { if (fr.tx_short != jr_cand) return; if (fr.tx_pan) jr_cand_pan = fr.tx_pan; }
   else if (fr.tx_short != jr_tx) { jr_other++; return; }      /* another Jeti transmitter */
   if (jr_binding && fr.sub == 0x22) pairing = true;
@@ -767,7 +787,11 @@ static void jr_frame(const uint8_t *plain, uint8_t len, uint32_t t, int8_t rssi,
   jr_rssi = rssi; jr_last_rx = now | 1u; jr_last_t = now; jr_frames++;
   jr_reply(plain, jr_binding ? jr_cand_pan : jr_tx_pan, fr.tx_short, t, rssi, pairing, now);   /* first: it has a deadline */
 
-  if (jr_binding && ++jr_hits >= JR_BIND_FRAMES) {
+  /* v0.8: the bind waits for the transmitter's PAN, which only its bind frames (0x22) carry: without it there are no
+   * replies, so no telemetry and no pairing at the transmitter. A transmitter that never sends one (a Jeti module
+   * left in normal mode) is taken after JR_BIND_NOPAN_US, and followed without replies as before */
+  if (jr_binding && jr_hits < 255u) jr_hits++;
+  if (jr_binding && jr_hits >= JR_BIND_FRAMES && (jr_cand_pan != 0u || (now - jr_cand_t) >= JR_BIND_NOPAN_US)) {
     jr_binding = false; jr_tx = jr_cand; jr_tx_pan = jr_cand_pan;
     memset(&jr_rec, 0, sizeof(jr_rec)); jr_fs_valid = false;  /* a new bind: the old failsafe preset goes */
     jr_save();

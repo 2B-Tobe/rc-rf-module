@@ -2,7 +2,13 @@
 
 The EFR32MG24 project: Simplicity SDK 2026.6.1 with RAIL, built with GCC through CMake/Ninja. The Simplicity
 Studio project is `rc_module_trx.slcp` (the project keeps its development name; the firmware prints
-`BUILD dual-serial` at power-up — that is this firmware).
+`BUILD auto: ...` at power-up — that is this firmware).
+
+**One build for every board.** The firmware looks for the display (TX panel) and for the 459 MHz radio at power-up
+and takes MULTI frames or PPM, whichever arrives, so there are no versions to build. One setting is left, in
+`module_config.h`: `MODULE_TOOLS` — `0` (as delivered) leaves the tools out of the mode lists (459 MHz-only mode,
+the capture modes, the TX test), `1` puts them in. `board_config.h` chooses the board: the module (as delivered) or
+a Seeed XIAO MG24 (`docs/XIAO_MG24.md`). `build.ps1` prints both.
 
 ## Files
 
@@ -23,7 +29,8 @@ Studio project is `rc_module_trx.slcp` (the project keeps its development name; 
 | `fasst.c/.h`, `sfhss.c/.h` | Futaba FASST and S-FHSS, experimental (`docs/FUTABA.md`) |
 | `jeti.c/.h` | Jeti Duplex 2.4 transmitter and receiver, experimental (`docs/JETI.md`) |
 | `jeti_cap.c/.h`, `tx_test.c` | 802.15.4 capture tool, carrier test |
-| `tx_panel.c`, `panel_config.h`, `panel_font.h`, `panel_font14.h` | the TX panel add-on (`docs/TX_PANEL.md`): display, buttons, LED; build options in `panel_config.h` |
+| `tx_panel.c`, `panel_font.h`, `panel_font14.h` | the TX panel add-on (`docs/TX_PANEL.md`): display, buttons, LED, Rx Setup |
+| `module_config.h`, `board_config.h`, `board.h` | the one build setting (tools in or out); the board the build is for, and its pins |
 | `servo_out.c/.h`, `servo_pins.h`, `sbus_out.c/.h` | receiver outputs: 8 servos + PPM on timer compare outputs, SBUS on EUSART1 |
 | `rx_store.c/.h` | binds and failsafe presets in flash page 0x08100000 (12 slots); the setup is in page 0x08102000. Both survive a firmware update from 1.9 on (up to 1.8 they sat at 0x08040000 / 0x08042000, which the firmware has outgrown: after updating from 1.8 or earlier, set the module up and bind again) |
 | `config/`, `autogen/` | SDK configuration and generated files (radio configuration in `config/rail/`) |

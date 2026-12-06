@@ -1,12 +1,12 @@
 /*
- * tx_panel.c — TX panel: the module's own display, three or four buttons and a red / green LED.   v0.3
- * Build options in panel_config.h: input MULTI / PPM / MULTI + PPM, 3 or 4 buttons.
+ * tx_panel.c — TX panel: the module's own display, four buttons and a red / green LED.   v0.4
+ * No build options: four buttons (Up, Down, Enter, Back), input MULTI or PPM whichever comes, Opt only with the 459 MHz radio.
  * #included into app_process.c just before app_process_action(); its prototypes are at the top of app_process.c.
  *
  * Hardware: wired to pins the Multi_Mode board already has (the receiver's servo pins); see docs/TX_PANEL.md
  *   display   0.42" OLED 72 x 40, SSD1315 (SSD1306 commands), I2C address 0x3C (0x3D tried too)
  *             SDA PA08 (servo 6), SCL PA09 (servo 7); pull-ups to 3.3 V on the display module or added (needed: see below)
- *   buttons   Up PC00 (PROTOCOL_00), Down PC01 (PROTOCOL_01), Enter/Bind PB00 (BIND), each to GND
+ *   buttons   Up PC00 (PROTOCOL_00), Down PC01 (PROTOCOL_01), Enter/Bind PB00 (BIND), Back PC02 (PROTOCOL_02), each to GND
  *   LED       red PA00 (servo 5), green PB04 (servo 2), common cathode; TIMER4 CC0 / CC1 PWM
  *
  * Detection: at power-up PA08 / PA09 are read with the chip's pull-DOWNs. Only when both read high (the display's
@@ -38,7 +38,7 @@
  */
 #include "em_gpio.h"
 #include "em_timer.h"
-#define PANEL_VERSION_TEXT (PANEL_PPM_ONLY ? "v0.3 PPM" : PANEL_MULTI_ONLY ? "v0.3 MULTI" : "Panel v0.3")
+#define PANEL_VERSION_TEXT "Panel v0.4"
 #include "panel_font.h"     /* 6 x 10: the home page, 4 lines of 12 */
 #include "panel_font14.h"   /* 7 x 14: the menu pages, 3 lines of 10 */
 
@@ -205,12 +205,18 @@ static uint8_t pk_poll(uint8_t k, uint32_t now)     /* 0, PK_SHORT (on release) 
 /* ------------------------------------------------------------------ modes (as the Controller's TX list) */
 typedef struct { uint8_t proto, sub; const char *label; bool opt; } pm_t;
 static const pm_t pm_list[] = {
+#if !BUILD_TOOLS                                    /* tools out: the flying modes, each with Opt single / dual */
+  {  0, 0, "nRF24",     true  }, {  0, 1, "RLINK",     true  }, {  3, 0, "FrSky D8",  true  }, { 15, 0, "D16v1 EU",  true  },
+  { 15, 1, "D16v2 EU",  true  }, { 15, 2, "D16v1 FCC", true  }, { 15, 3, "D16v2 FCC", true  }, { 15, 5, "D16 FCC8",  true  },
+  {  6, 2, "DSMX",      true  }, { 21, 0, "S-FHSS",    true  }, { 110, 0, "FASST",    true  }, { 111, 0, "Jeti",      true  },
+#else
   {  0, 0, "nRF24",     true  }, {  0, 1, "RLINK",     true  },
   {  0, 2, "UK-459",    false }, {  3, 0, "FrSky D8",  true  }, { 15, 0, "D16v1 EU",  true  },
   { 15, 1, "D16v2 EU",  true  }, { 15, 2, "D16v1 FCC", true  }, { 15, 3, "D16v2 FCC", true  },
   { 15, 5, "D16 FCC8",  true  }, {  6, 2, "DSMX",      true  }, { 21, 0, "S-FHSS",    true  }, { 110, 0, "FASST",    true  },
   { 111, 0, "Jeti",      true  },
   {  0, 6, "Jeti cap",  false }, {  0, 7, "TX test",   false },
+#endif
 };
 #define PM_N ((uint8_t)(sizeof pm_list / sizeof pm_list[0]))
 static int8_t pm_find(uint8_t p, uint8_t s)
@@ -239,7 +245,7 @@ static bool panel_store(uint8_t p, uint8_t s, uint8_t o, uint8_t in)   /* in: CF
   c.role = CFG_ROLE_TX; c.proto = p; c.sub = s; c.option = o; c.outputs = in;
   return cfg_save(&c);
 }
-static uint8_t panel_in(void) { return (PANEL_PPM_ONLY || (PANEL_INPUT == PANEL_IN_MULTI_PPM && cfg_boot.outputs == CFG_TXIN_PPM)) ? CFG_TXIN_PPM : CFG_TXIN_AUTO; }   /* the stored input
+static uint8_t panel_in(void) { return cfg_boot.outputs == CFG_TXIN_PPM ? CFG_TXIN_PPM : CFG_TXIN_AUTO; }   /* the stored input
  */
 static bool panel_bind_request(void)
 {
@@ -250,23 +256,55 @@ static bool panel_bind_request(void)
 }
 
 /* ------------------------------------------------------------------ pages */
-enum { PG_HOME, PG_MENU, PG_MODE, PG_OPT, PG_INPUT, PG_BIND, PG_INFO, PG_MSG };
+enum { PG_HOME, PG_MENU, PG_MODE, PG_OPT, PG_INPUT, PG_BIND, PG_INFO, PG_MSG, PG_RXSET };
 static uint8_t  pg = PG_HOME, pg_cursor, pg_mode_i, pg_opt, pg_in;
+
+/* Rx Setup: this board as the receiver's setup box, over one wire. J3 TX of this board -> J3 RX of the receiver, and
+ * GND -> GND. Hold Enter sends "cfg rx <Prot> <Sub> <outputs>" on the log line (115200 8N1), the command the RF Module
+ * Controller sends: the receiver stores it, blinks both LEDs slowly three times and restarts as that receiver. There
+ * is no answer on the wire; the receiver's LEDs are the confirmation. Then take the wire off and bind with the plug
+ * on the receiver's connector 8.
+ * The receiver's command line has a 32-byte input buffer and has been fed this board's log all along: a new line
+ * first ends whatever it holds, then the line stays silent long enough for that to be dealt with, and only then comes
+ * the command, alone (under 20 bytes: it fits the buffer even while the receiver is busy printing). */
+#define PG_RX_QUIET_US  150000u                     /* the line silent this long before the command */
+static void pg_rx_send(uint8_t prot, uint8_t sub, uint8_t outs)
+{
+  sl_rail_handle_t rh = sl_rail_util_get_handle(SL_RAIL_UTIL_HANDLE_INST0);
+  printf("\r\n");
+  uint32_t t0 = (uint32_t)sl_rail_get_time(rh); while ((uint32_t)((uint32_t)sl_rail_get_time(rh) - t0) < PG_RX_QUIET_US) { }
+  printf("cfg rx %u %u %u\r\n", (unsigned)prot, (unsigned)sub, (unsigned)outs);
+}
+static uint8_t  pg_rx_i, pg_rx_out, pg_rx_field;    /* the mode (pm_list index), the output layout (RXOUT_* bits), the line being changed */
+static const char *const pg_rx_outs[4] = { "8 PWM", "5+SBUS", "5+PPM", "5+S+P" };   /* by layout: bit 0 SBUS on 6, bit 1 PPM on 7 */
+static bool pg_rx_ok(uint8_t i)                     /* a receiver mode of this firmware (not the capture tools) */
+{
+  return !(pm_list[i].proto == 0u && pm_list[i].sub >= 4u) && cfg_proto_name(CFG_ROLE_RX, pm_list[i].proto, pm_list[i].sub) != NULL;
+}
+static void pg_rx_step(int8_t d)
+{
+  for (uint8_t n = 0; n < PM_N; n++) {
+    pg_rx_i = (uint8_t)((pg_rx_i + PM_N + d) % PM_N);
+    if (pg_rx_ok(pg_rx_i)) return;
+  }
+}
 static uint32_t pg_last_key, pg_msg_until, pg_built;
 static const char *pg_msg1, *pg_msg2;
 static bool     pg_dirty = true;
-enum { M_MODE, M_OPT, M_INPUT, M_BIND, M_RANGE, M_INFO, M_BACK };
-static const char *const pg_menu[] = { "Mode", "Opt", "Input", "Bind", "Range", "Info", "Back" };   /* by M_* */
-static const uint8_t pg_items[] = { M_MODE, M_OPT,
-#if PANEL_INPUT == PANEL_IN_MULTI_PPM
-                                    M_INPUT,                 /* only the MULTI + PPM build has the Input choice */
-#endif
-                                    M_BIND, M_RANGE, M_INFO,
-#if PANEL_BUTTONS == 3
-                                    M_BACK                   /* 4 buttons: the Back key instead */
-#endif
-                                  };
-#define PG_MENU_N ((uint8_t)sizeof pg_items)
+enum { M_MODE, M_OPT, M_INPUT, M_BIND, M_RANGE, M_INFO, M_BACK, M_RXSET };
+static const char *const pg_menu[] = { "Mode", "Opt", "Input", "Bind", "Range", "Info", "Back", "Rx Setup" };   /* by M_* */
+/* The menu, made when it is opened: Opt (single / dual) only on a board with the 459 MHz radio. No Back line: the
+ * Back key leaves the menu. */
+static uint8_t pg_items[8], pg_menu_n;
+#define PG_MENU_N pg_menu_n
+static void pg_menu_make(void)
+{
+  uint8_t n = 0;
+  pg_items[n++] = M_MODE;
+  if (uk_have_sx) pg_items[n++] = M_OPT;
+  pg_items[n++] = M_INPUT; pg_items[n++] = M_BIND; pg_items[n++] = M_RANGE; pg_items[n++] = M_RXSET; pg_items[n++] = M_INFO;
+  pg_menu_n = n;
+}
 
 static bool panel_binding(uint32_t now) { return cfg_bind_until != 0u && (int32_t)(now - cfg_bind_until) < 0; }
 
@@ -287,7 +325,7 @@ static void pg_build_home(uint32_t now)
   pf_text(0, 0, b);
   /* line 1: the input, and Single / Dual */
   const char *in = !panel_input(now) ? "No input" : bay_mode ? "MULTI" : "PPM";
-  const char *op = (i >= 0 && pm_list[i].opt) ? (o ? "Dual" : "Sngl") : "";
+  const char *op = (uk_have_sx && i >= 0 && pm_list[i].opt) ? (o ? "Dual" : "Sngl") : "";   /* only with the 459 MHz radio fitted */
   snprintf(b, sizeof b, "%-8s%4s", in, op);
   pf_text(1, 0, b);
   /* line 2: the link */
@@ -335,11 +373,17 @@ static void pg_build(uint32_t now)                 /* home: 4 lines, 6 x 10; men
     case PG_BIND:
       pf_text14(0, "Bind 8 s"); pf_text14(1, "restarts"); pf_text14(2, "Hold=bind");
       break;
+    case PG_RXSET:
+      snprintf(b, sizeof b, "Rx %s", pm_list[pg_rx_i].label); pf_text14(0, b);
+      snprintf(b, sizeof b, "Out %s", pg_rx_outs[pg_rx_out & 3u]); pf_text14(1, b);
+      pf_invert14(pg_rx_field ? 1 : 0);
+      pf_text14(2, "Hold=send");
+      break;
     case PG_INFO: {
       uint8_t p, s, o; panel_running(&p, &s, &o);
       pf_text14(0, PANEL_VERSION_TEXT);
       snprintf(b, sizeof b, "Prot %u/%u", (unsigned)p, (unsigned)s); pf_text14(1, b);
-      pf_text14(2, uk_have_sx ? "SX127x yes" : "SX127x no");
+      pf_text14(2, uk_have_sx ? "459MHz yes" : "459MHz no");
       break;
     }
     case PG_MSG:
@@ -358,18 +402,18 @@ static void pg_key(uint8_t k, uint8_t ev, uint32_t now)
   }
   switch (pg) {
     case PG_HOME:
-      if (k == PK_ENTER && ev == PK_SHORT) { pg = PG_MENU; pg_cursor = 0; }
+      if (k == PK_ENTER && ev == PK_SHORT) { pg_menu_make(); pg = PG_MENU; pg_cursor = 0; }
       break;
     case PG_MENU:
       if (ev != PK_SHORT) break;
       if (k == PK_UP)   { pg_cursor = pg_cursor ? (uint8_t)(pg_cursor - 1u) : (uint8_t)(PG_MENU_N - 1u); break; }
       if (k == PK_DOWN) { pg_cursor = (uint8_t)((pg_cursor + 1u) % PG_MENU_N); break; }
       switch (pg_items[pg_cursor]) {
-        case M_MODE: if (bay_mode || PANEL_MULTI_ONLY) pg_message("Set by", "the radio", now);
-                else { int8_t i = pm_find(p, s); pg_mode_i = i >= 0 ? (uint8_t)i : 1u; pg = PG_MODE; }
+        case M_MODE: if (bay_mode) pg_message("Set by", "the radio", now);
+                else { int8_t i = pm_find(p, s); if (i < 0) i = pm_find(0, 1); pg_mode_i = i >= 0 ? (uint8_t)i : 0u; pg = PG_MODE; }
                 break;
         case M_OPT: { int8_t i = pm_find(p, s);
-                  if (bay_mode || PANEL_MULTI_ONLY) pg_message("Set by", "the radio", now);
+                  if (bay_mode) pg_message("Set by", "the radio", now);
                   else if (i < 0 || !pm_list[i].opt) pg_message("No Opt for", "this mode", now);
                   else { pg_opt = o ? 1u : 0u; pg = PG_OPT; } }
                 break;
@@ -379,6 +423,10 @@ static void pg_key(uint8_t k, uint8_t ev, uint32_t now)
 #if defined(SL_CATALOG_APP_LOG_PRESENT)
                 app_log("PANEL range check %s\r\n", panel_range ? "on" : "off");
 #endif
+                break;
+        case M_RXSET: { int8_t i = pm_find(p, s);         /* starts at the mode this board runs, if it is a receiver mode too */
+                  pg_rx_i = (i >= 0) ? (uint8_t)i : 0u; if (!pg_rx_ok(pg_rx_i)) pg_rx_step(1);
+                  pg_rx_field = 0u; pg = PG_RXSET; }
                 break;
         case M_INFO: pg = PG_INFO; break;
         default: pg = PG_HOME; break;
@@ -420,6 +468,20 @@ static void pg_key(uint8_t k, uint8_t ev, uint32_t now)
 #endif
         if (ok) { pf_clear(); pf_text14(0, "Stored,"); pf_text14(1, "restarting"); while (ps_state || memcmp(pf_fb, pf_sent, sizeof pf_fb)) ps_service(); panel_reset(); }
         else pg_message("Store", "FAILED", now);
+      }
+      break;
+    case PG_RXSET:
+      if (k == PK_UP && ev == PK_SHORT)   { if (pg_rx_field) pg_rx_out = (uint8_t)((pg_rx_out + 3u) & 3u); else pg_rx_step(-1); }
+      if (k == PK_DOWN && ev == PK_SHORT) { if (pg_rx_field) pg_rx_out = (uint8_t)((pg_rx_out + 1u) & 3u); else pg_rx_step(1); }
+      if (k == PK_ENTER && ev == PK_SHORT) { if (pg_rx_field) pg = PG_MENU; else pg_rx_field = 1u; }   /* mode -> outputs -> menu */
+      if (k == PK_ENTER && ev == PK_LONG) {
+        const pm_t *m = &pm_list[pg_rx_i];
+#if defined(SL_CATALOG_APP_LOG_PRESENT)
+        app_log("PANEL Rx Setup: %s, outputs %s - sending on J3 TX\r\n", m->label, pg_rx_outs[pg_rx_out & 3u]);
+#endif
+        pg_rx_send(m->proto, m->sub, (uint8_t)(pg_rx_out & 3u));
+        now = (uint32_t)sl_rail_get_time(sl_rail_util_get_handle(SL_RAIL_UTIL_HANDLE_INST0));
+        pg_message("Sent", "see Rx LEDs", now); pg_msg_until = now + 3000000u;
       }
       break;
     case PG_BIND:
@@ -564,18 +626,17 @@ static bool panel_start(sl_rail_handle_t rh)
   /* buttons: Up / Down on the protocol jumper pins, Enter = BIND */
   sl_gpio_set_pin_mode(&pk_pin[PK_UP],   SL_GPIO_MODE_INPUT_PULL, 1);
   sl_gpio_set_pin_mode(&pk_pin[PK_DOWN], SL_GPIO_MODE_INPUT_PULL, 1);
-#if PANEL_BUTTONS == 4
   sl_gpio_set_pin_mode(&pk_pin[PK_BACK], SL_GPIO_MODE_INPUT_PULL, 1);
-#endif
   { bool v = true; sl_gpio_get_pin_input(&pk_pin[PK_ENTER], &v); panel_boot_bind = !v;
     pk_raw[PK_ENTER] = pk_down[PK_ENTER] = !v; pk_long_sent[PK_ENTER] = true; }   /* that press is BIND, not a key */
   pl_init();
   pl_boot = (uint32_t)sl_rail_get_time(rh);
+  pg_menu_make();                                   /* made again each time the menu is opened (the 459 MHz radio is found later) */
   panel_on = true;
 #if defined(SL_CATALOG_APP_LOG_PRESENT)
   if (swapped) app_log("PANEL SDA / SCK are crossed (display SDA on PA09): working that way round\r\n");
-  app_log("PANEL display at 0x%02X%s: TX panel%s (transmitter only; PC00 / PC01 / BIND = Up / Down / Enter; LED PA00 / PB04)%s\r\n",
-          panel_addr, ok ? "" : " (init not acknowledged)", PANEL_PPM_ONLY ? ", PPM-only build" : PANEL_MULTI_ONLY ? ", MULTI-only build" : ", MULTI + PPM build", panel_boot_bind ? "; Enter held: BIND until it is released" : "");
+  app_log("PANEL display at 0x%02X%s: TX panel (transmitter only; PC00 / PC01 / BIND / PC02 = Up / Down / Enter / Back; LED PA00 / PB04)%s\r\n",
+          panel_addr, ok ? "" : " (init not acknowledged)", panel_boot_bind ? "; Enter held: BIND until it is released" : "");
 #endif
   return true;
 }
@@ -593,7 +654,7 @@ static void panel_service(uint32_t now)             /* every main-loop pass (and
 {
   if (!panel_on) return;
   (void)panel_bind_pin();
-  for (uint8_t k = 0; k < (uint8_t)PANEL_BUTTONS; k++) {
+  for (uint8_t k = 0; k < 4u; k++) {
     uint8_t ev = pk_poll(k, now);
     if (k == PK_ENTER && panel_boot_bind) ev = 0;
     if (ev) pg_key(k, ev, now);

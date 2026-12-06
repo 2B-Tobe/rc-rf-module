@@ -51,6 +51,10 @@ on a transmitter = serial input; PC00–PC02 = protocol. Both ways, BIND and RAN
 | DSM capture (tool) | 0 / 4 | `dsmcap` | PC00 + PC01 + PC02 | — | log only |
 | TX test (carrier) | 0 / 7 | `txtest` | PC00 + PC01 + PC02 + F/S | yes | — |
 
+From firmware 2.0 four of these rows — **UK 459 MHz only, Jeti capture, DSM capture and TX test** — are the
+*tools*. They are left out of the firmware as delivered and the module refuses them; build with `MODULE_TOOLS 1` in
+`firmware/module_config.h` to have them. The experimental Futaba and Jeti modes are in `FUTABA.md` and `JETI.md`.
+
 **FrSky D16 versions** (the Sub picks the one the receiver's firmware speaks; a FrSky radio that also offers D8 is
 FCC, one with D16 only is EU-LBT). The module's own receiver follows the same Sub.
 
@@ -68,8 +72,15 @@ whenever its 459 MHz radio is fitted. A mode the module does not have: RF off, b
 
 ## 4. Setting the module up over J3
 
-Wire J3 RX, J3 TX and GND to the Controller box (its PA9 / PA8 / GND) or to a USB-serial adapter for
-`cfg.ps1`. The module answers while it is not being fed serial frames: a receiver, a transmitter on PPM
+There are four ways, all sending the same `cfg` commands at 115200 baud:
+
+- **from a PC**: the setup page `tools/module_setup.html` in Edge or Chrome, with a 3.3 V USB-serial adapter
+  (`SETUP_PAGE.md`). Lists for role, mode and outputs; shows the module's answer and its log;
+- **from a transmitter module with the TX panel**: menu **Rx Setup**, over two wires, for a receiver (`TX_PANEL.md`);
+- **the Controller box**;
+- **a terminal** or `cfg.ps1`.
+
+Wire J3 RX, J3 TX and GND to the Controller box (its PA9 / PA8 / GND) or to a USB-serial adapter. The module answers while it is not being fed serial frames: a receiver, a transmitter on PPM
 input, a transmitter waiting for its first frame. A transmitter with input present refuses (LEDs alternate fast).
 
 | Command | Does | Answer |
@@ -111,8 +122,9 @@ failsafe / searching).
 
 **Bind (once per model, per mode):**
 1. Transmitter on and in bind: BIND fitted at power-up (PPM input), or the bind flag in its serial frames.
-2. Receiver into bind: **BIND fitted at power-up**, or `cfg bind` from the Controller box or over the serial
-   lead. LED_B fast-blinks.
+2. Receiver into bind: **a bind plug on servo connector 8 at power-up** (signal pin to GND; afterwards the connector
+   is servo 8 again), or **BIND fitted at power-up**, or `cfg bind` from the setup page, the Controller box or a
+   terminal. LED_B fast-blinks.
    It listens 8 s, then falls back to its stored bind (no stored bind: keeps listening).
 3. Link up (LED_B steady) → transmitter bind off, BIND jumper off, power-cycle the receiver: it comes back
    linked. Each mode keeps its own bind; an earlier bind in another mode still holds.
@@ -145,7 +157,7 @@ Link back → normal at once.
 
 ## 8. Log (J3 TX, 115200 8N1)
 
-`BOOT:` and `BUILD dual-serial` at power-up; `SETUP stored (cfg): ...` or `JUMPERS ... -> proto n`; transmitter
+`BOOT:` and `BUILD auto: ...` at power-up (with `tools in` or `tools out`), then `UK SX1276/78 found ...` or `UK no 459 MHz radio (SX1278) fitted: 2.4 GHz only`; `SETUP stored (cfg): ...` or `JUMPERS ... -> proto n`; transmitter
 in serial: `BAY ...` every 5 s (ends with `jump n/worst µs`: must stay 0 with the sticks still); RLINK receiver:
 `RL rx link|search|bind q.. a.. b.. lost.. fs.. v..` every 2 s (q = link quality, v = pack volts); any receiver:
 `SO f<frames> on|459|off late../.. jump../..` every 2 s; 459 MHz: `UK ...` / `UR ...`; `RL failsafe stored:`

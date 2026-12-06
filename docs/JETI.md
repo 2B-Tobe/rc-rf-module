@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| Firmware | `jeti.c` v0.5 (firmware 1.9) |
+| Firmware | `jeti.c` v0.9 (firmware 2.0) |
 | Protocol / Sub (serial frames, `cfg`) | 111 / 0 (111 is mpm-v2's number; Multiprotocol has no Jeti) |
 | EdgeTX (External RF = MULTI) | Jeti (111), DUPLEX |
 | `cfg` name | `duplex` (`jeti` is the capture tool) |
@@ -57,7 +57,7 @@ Not ported from mpm-v2: 12 / 16 channels (the module has 8 inputs), the remote J
 
 - **From an EdgeTX radio:** External RF = MULTI, protocol Jeti → DUPLEX. Option value 1 = dual (the 459 MHz link
   beside, which only a receiver of this kind hears). The radio's Bind starts the bind sequence.
-- **From the Controller (1.6) or a terminal:** `cfg tx duplex` / `cfg rx duplex`, or by number `cfg tx 111 0` /
+- **From the setup page, the Controller (1.6 or later) or a terminal:** `cfg tx duplex` / `cfg rx duplex`, or by number `cfg tx 111 0` /
   `cfg rx 111 0` (add `dual` for the 459 MHz link on a transmitter).
 - **From the TX panel:** Mode → Jeti.
 - **Binding two boards of this kind:** BIND on both (the button or jumper at power-up, `cfg bind`, or the
@@ -67,6 +67,18 @@ Not ported from mpm-v2: 12 / 16 channels (the module has 8 inputs), the remote J
   on close by. The first transmitter at −70 dBm or stronger is taken.
 - **Binding a Jeti receiver to the transmitter role (untested here):** put the receiver in pairing (bind plug, or
   the JETIBOX's Pairing), then BIND on the transmitter.
+
+## Changes in v0.9 (firmware 2.0)
+
+- **Bind with the bind plug.** A receiver started with the bind plug on servo connector 8 did not receive a single
+  frame in this mode, so it could not bind (a bind started with `cfg bind` or the Controller worked). Fixed.
+- **The transmitter's bind ends when BIND goes off.** Before, it ran on until a receiver answered or 60 s had
+  passed, with no data frames meanwhile. A bind held at power-up runs for at least 8 s.
+- **The receiver's bind waits for the transmitter's address** (which only its bind frames carry) before it stores
+  the transmitter; without it there were no replies and so no telemetry. A transmitter that never sends a bind
+  frame is taken after 8 s and followed without replies, as before.
+- **The receiver's replies go out at full power.**
+- **Telemetry to an EdgeTX radio**: RSSI (the receiver's signal figure) and RxBt.
 
 ## Seen on the bench
 

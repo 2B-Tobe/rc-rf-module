@@ -138,7 +138,6 @@ the BIND jumper.
 |---|---|---|---|
 | nRF24 | yes | yes | 0 / 0 |
 | RLINK | yes | yes | 0 / 1 |
-| UK-459 | UK only: 459 MHz link, 2.4 GHz off | UK 459 MHz receiver | 0 / 2 |
 | FrSky D8 | yes | yes | 3 / 0 |
 | D16v1 EU | FrSky ACCST D16 v1 EU-LBT | yes | 15 / 0 |
 | D16v2 EU | FrSky ACCST D16 v2 EU-LBT | yes | 15 / 1 |
@@ -149,9 +148,6 @@ the BIND jumper.
 | S-FHSS | Futaba S-FHSS, **experimental** | yes, experimental | 21 / 0 |
 | FASST | Futaba FASST 10ch, **experimental** | for a transmitter board of this kind, experimental | 110 / 0 |
 | Jeti | Jeti Duplex ("quasi Jeti"), **experimental** | for a Jeti transmitter module or a board of this kind, experimental | 111 / 0 |
-| Jeti cap | capture tool | capture tool | 0 / 6 |
-| TX test | carrier test | — | 0 / 7 |
-| DSM cap | — | capture tool | 0 / 4 |
 
 The box stores the setup as these numbers (`cfg tx 15 2 dual`, `cfg rx 15 2 1` — the last number a receiver's Out) — the same Prot / Sub / Opt a
 transmitter sends in its serial frames. So a module set up from the box runs exactly as one fed serial

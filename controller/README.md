@@ -39,6 +39,8 @@ ST device files (Apache-2.0) keep their own licences, kept next to them.
 
 ## Versions
 
+- 1.7 — the list holds the flying modes only: `UK-459`, `Jeti cap`, `TX test` and `DSM cap` are gone. Module
+  firmware 2.0 leaves those tools out by default and refuses them.
 - 1.6 — Jeti (Jeti Duplex, **experimental**) in the Proto list, transmitter and receiver (module firmware 1.9 or
   later; see `docs/JETI.md`).
 - 1.5 — the display's direction is sent again before every picture, so a start-up that came up mirrored

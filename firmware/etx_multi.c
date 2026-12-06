@@ -20,7 +20,11 @@ static const etx_proto_t etx_protos[] = {
   {  64u, "FrSkyX2", 1u, 3u, 5u, "CH_16" "CH_8\0" "EU_16" },
   { 110u, "FASST",   1u, 1u, 5u, "10CH\0" },                               /* Futaba FASST 10ch (mpm-v2's number), experimental */
   { 111u, "Jeti",    1u, 1u, 6u, "DUPLEX" },                              /* quasi Jeti Duplex (mpm-v2's number), experimental */
+#if !BUILD_TOOLS                                                           /* tools out: the sub numbers stay, the 459 MHz-only one is empty */
+  { ETX_PROTO_MITO, "MiTo", 1u, 3u, 5u, "nRF24" "RLINK" "-----" },
+#else
   { ETX_PROTO_MITO, "MiTo", 1u, 3u, 5u, "nRF24" "RLINK" "UK459" },
+#endif
 };
 #define ETX_NPROTO  ((uint8_t)(sizeof etx_protos / sizeof etx_protos[0]))
 
@@ -54,6 +58,7 @@ void etx_translate(bay_frame_t *f)
     case 110u: if (f->wsub == 0u) { p = 110u; s = 0u; } break;                 /* Futaba FASST 10ch; Option value 1 = dual */
     case 111u: if (f->wsub == 0u) { p = 111u; s = 0u; } break;                 /* quasi Jeti Duplex; Option value 1 = dual */
     case ETX_PROTO_MITO:
+              if (!BUILD_TOOLS && f->wsub == 2u) break;                      /* tools out: no 459 MHz-only mode */
               if (f->wsub <= 2u) { p = 0u; s = f->wsub; keep_opt = true; }  /* nRF24 / RLINK / UK only; Option = dual */
               break;
     default:  dual = 0; break;                                             /* 0 = the scan (its index is in the option), or not in this module */
